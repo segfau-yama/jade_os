@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot) and build/initramfs.cpio.gz
-# (static musl binary selected by INIT=hello|runtime as /init). Requires docker
+# (static musl binary selected by INIT=hello|runtime as /init; with INIT=runtime the
+# component apps/$APP, APP=hello|tcp-echo|web-api, is packed as /app.wasm). Requires docker
 # and the rust target x86_64-unknown-linux-musl on the host.
 set -euo pipefail
 
@@ -11,8 +12,8 @@ mkdir -p "$root/build"
 cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
 extra_files=()
 if [ "$INIT" = runtime ]; then
-    "$root/apps/hello/build.sh" "$root/build/hello.wasm"
-    extra_files+=(build/hello.wasm)
+    "$root/apps/build.sh" "$APP" "$root/build/app.wasm"
+    extra_files+=(build/app.wasm)
 fi
 
 # Named volumes cache the crate registry and the installed cargo-osdk between runs.

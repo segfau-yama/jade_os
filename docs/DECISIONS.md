@@ -36,3 +36,19 @@
 - 方針: Mesa のドライバは Linux の DRM を前提にしているため、Linux 互換 ABI を持つカーネルで DRM 相当を用意し、Mesa（NVK 等）を使う経路を第一候補とする。Linux 側の Rust 製 NVIDIA ドライバ Nova は参考にする。
 - 判断時期: Phase 5（自作カーネル）の前に、RTX 3060 向けの経路（GSP ファームウェア、PCI パススルーでの QEMU 検証を含む）を再調査して決める。それまでカーネルは Asterinas のまま進める。
 - 未確認: Nova/NVK が Ampere で実用になる時期、Asterinas への DRM 移植量。
+
+## ADR-008 wasi:http は wasmtime-wasi-http 51.0.0 の p3 を使う（2026-12-01）
+- `wasmtime-wasi-http =51.0.0`（`default-features = false, features = ["p3"]`）に p3 の `Service` バインディング（`wasi:http/handler`）がある。自前ブリッジは不要。
+- ホスト側は hyper（http1/server）で `10.0.2.15:80` を待ち受け、リクエストを `Request::from_http` で変換して `Service::handle` を呼び、`Response::into_http` の結果を返す。1 つの Store 内で接続を並行処理する。
+- 既定の `default-send-request` は rustls/ring を引き込むため無効化し、アウトバウンド HTTP は `HttpRequestDenied` で拒否する（TLS 非対応）。
+- jade-runtime は export で種別を判定する: `wasi:cli/run@0.3.x` なら command、`wasi:http/handler@0.3.x` なら service。import が `wasi:*@0.3.x` 以外なら従来どおり拒否。
+- 制限: リクエストボディの転送が終わるまでレスポンスを返さない（`try_join`）。ストリーミングで早期応答するゲストには不向き。
+
+## ADR-009 ネットワーク設定は固定 IP、bind は 10.0.2.15（2026-12-01）
+- Asterinas v0.19.0 は virtio-net に 10.0.2.15/24（GW 10.0.2.2）を固定で設定する（`kernel/core/src/net/iface/init.rs`）。QEMU user モードの既定と一致するため DHCP も起動前設定も不要。
+- 同版は 0.0.0.0 への bind が `EADDRNOTAVAIL`（local ルートテーブルに無い）で失敗する（実測）。カーネルパッチは見送り、アプリ側で 10.0.2.15 に bind する回避策とした（tcp-echo は定数、web-api のホストは `JADE_HTTP_ADDR` で上書き可）。
+- QEMU は `hostfwd` で 127.0.0.1:7000→ゲスト 7、8080→80。dockerd がホストネットワークでない場合は `-p 127.0.0.1:...` でコンテナのポートを公開する（`scripts/lib.sh`）。
+
+## ADR-010 APP による同梱アプリの選択（2026-12-01）
+- `INIT=runtime` のとき `APP=hello|tcp-echo|web-api`（既定 hello）を `build/app.wasm` として initramfs の `/app.wasm` に入れ、jade-runtime は引数なしでこれを実行する（旧 `/hello.wasm` から変更）。1 イメージ 1 アプリ。
+- ビルドは `apps/build.sh <app> [out]` に共通化（`apps/hello/build.sh` は廃止）。ゲストは ADR-005 と同じ `wasm32-unknown-unknown` + `wasm-tools component new`。

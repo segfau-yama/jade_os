@@ -1,0 +1,14 @@
+[package]
+name = "web-api"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasip3 = { version = "=0.10.0", features = ["async-spawn"] }
+
+[profile.release]
+opt-level = "s"
+strip = true

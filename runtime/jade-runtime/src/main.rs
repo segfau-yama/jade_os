@@ -1,4 +1,7 @@
-//! jade-runtime: runs a WASI 0.3 (p3) command component. PID 1 on jade_os, or a plain host process.
+//! jade-runtime: runs a WASI 0.3 (p3) component: a `wasi:cli/command`, or a `wasi:http/service`
+//! behind a built-in HTTP server. PID 1 on jade_os, or a plain host process.
+
+mod server;
 
 use std::io::Write;
 
@@ -6,13 +9,31 @@ use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{format_err, Config, Engine, Result, Store};
 use wasmtime_wasi::p3::bindings::Command;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
+use wasmtime_wasi_http::p3::bindings::Service;
+use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
 /// App started when no path is given (jade_os boots jade-runtime without arguments).
-const DEFAULT_APP: &str = "/hello.wasm";
+const DEFAULT_APP: &str = "/app.wasm";
 
-struct State {
+/// Address of a `wasi:http/service` app. Asterinas cannot bind 0.0.0.0, so this is the fixed
+/// address of its virtio-net interface. Override with `JADE_HTTP_ADDR` (e.g. on a dev host).
+const DEFAULT_HTTP_ADDR: &str = "10.0.2.15:80";
+
+pub struct State {
     ctx: WasiCtx,
+    http: WasiHttpCtx,
+    hooks: server::NoOutgoingRequests,
     table: ResourceTable,
+}
+
+impl WasiHttpView for State {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            ctx: &mut self.http,
+            table: &mut self.table,
+            hooks: &mut self.hooks,
+        }
+    }
 }
 
 impl WasiView for State {
@@ -24,8 +45,15 @@ impl WasiView for State {
     }
 }
 
-/// Core of the p3 check: accepts only `wasi:*@0.3.x` imports and requires `wasi:cli/run@0.3.x`.
-fn check_p3_command(component: &Component, engine: &Engine) -> Result<()> {
+/// What a component exports: a command (`wasi:cli/run`) or an HTTP service (`wasi:http/handler`).
+enum Kind {
+    Command,
+    Service,
+}
+
+/// Core of the p3 check: accepts only `wasi:*@0.3.x` imports and requires a `wasi:cli/run@0.3.x`
+/// or `wasi:http/handler@0.3.x` export.
+fn check_p3(component: &Component, engine: &Engine) -> Result<Kind> {
     let ty = component.component_type();
     for (name, _) in ty.imports(engine) {
         if name.starts_with("wasi:") && !is_wasi_03(name) {
@@ -34,16 +62,20 @@ fn check_p3_command(component: &Component, engine: &Engine) -> Result<()> {
             ));
         }
     }
-    if !ty.exports(engine).any(|(name, _)| {
-        name.split_once('@')
-            .is_some_and(|(iface, _)| iface == "wasi:cli/run")
-            && is_wasi_03(name)
-    }) {
-        return Err(format_err!(
-            "not a wasi:cli/command@0.3.x component: no `wasi:cli/run@0.3.x` export"
-        ));
+    let exports_03 = |iface: &str| {
+        ty.exports(engine).any(|(name, _)| {
+            name.split_once('@').is_some_and(|(n, _)| n == iface) && is_wasi_03(name)
+        })
+    };
+    if exports_03("wasi:cli/run") {
+        Ok(Kind::Command)
+    } else if exports_03("wasi:http/handler") {
+        Ok(Kind::Service)
+    } else {
+        Err(format_err!(
+            "not a WASI 0.3 command or service component: no `wasi:cli/run@0.3.x` or `wasi:http/handler@0.3.x` export"
+        ))
     }
-    Ok(())
 }
 
 /// True for `iface@0.3.N` (N numeric); pre-release suffixes such as `-rc-...` are rejected.
@@ -68,20 +100,37 @@ async fn run(path: &str) -> Result<()> {
     config.wasm_component_model_async(true);
     let engine = Engine::new(&config)?;
     let component = Component::new(&engine, &bytes)?;
-    check_p3_command(&component, &engine)?;
+    let kind = check_p3(&component, &engine)?;
 
     let mut linker = Linker::new(&engine);
     wasmtime_wasi::p3::add_to_linker(&mut linker)?;
+    wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     let state = State {
-        ctx: WasiCtx::builder().inherit_stdio().inherit_args().build(),
+        ctx: WasiCtx::builder()
+            .inherit_stdio()
+            .inherit_args()
+            .inherit_network()
+            .allow_tcp(true)
+            .build(),
+        http: WasiHttpCtx::new(),
+        hooks: server::NoOutgoingRequests,
         table: ResourceTable::new(),
     };
     let mut store = Store::new(&engine, state);
-    let command = Command::instantiate_async(&mut store, &component, &linker).await?;
-    store
-        .run_concurrent(async move |store| command.wasi_cli_run().call_run(store).await)
-        .await??
-        .map_err(|()| format_err!("`wasi:cli/run` returned an error"))
+    match kind {
+        Kind::Command => {
+            let command = Command::instantiate_async(&mut store, &component, &linker).await?;
+            store
+                .run_concurrent(async move |store| command.wasi_cli_run().call_run(store).await)
+                .await??
+                .map_err(|()| format_err!("`wasi:cli/run` returned an error"))
+        }
+        Kind::Service => {
+            let service = Service::instantiate_async(&mut store, &component, &linker).await?;
+            let addr = std::env::var("JADE_HTTP_ADDR").unwrap_or_else(|_| DEFAULT_HTTP_ADDR.into());
+            server::serve(&mut store, service, &addr).await
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]

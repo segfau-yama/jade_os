@@ -10,7 +10,7 @@
 計画の詳細は [docs/PLAN.md](docs/PLAN.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
 
 ## ビルドと起動
-前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき hello.wasm のビルドに使用）。バージョンは [versions.env](versions.env) で固定。
+前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき app のビルドに使用）。バージョンは [versions.env](versions.env) で固定。
 
 ```sh
 git submodule update --init
@@ -20,7 +20,17 @@ make test       # 期待文字列がシリアルに出るまで待つ（EXPECT /
 make lint       # cargo fmt --check と clippy -D warnings
 ```
 
-`INIT=runtime make image && INIT=runtime make test` で PID1 を `runtime/`（jade-runtime）に切り替え、同梱の `/hello.wasm`（`apps/hello`）を実行して `Hello, WASI 0.3!` を確認する（既定の PID1 は `image/hello`）。ホストでは `apps/hello/build.sh && cd runtime && cargo run -- ../build/hello.wasm`。
+`INIT=runtime make image && INIT=runtime make test` で PID1 を `runtime/`（jade-runtime）に切り替え、`APP`（`hello` 既定 | `tcp-echo` | `web-api`）のコンポーネントを `/app.wasm` として同梱して実行する。
+
+| APP | 内容 | `make test` の確認 |
+| :-- | :-- | :-- |
+| hello | `Hello, WASI 0.3!` を出力 | シリアルに文字列が出る |
+| tcp-echo | `wasi:sockets` でゲスト 10.0.2.15:7 を listen しエコー | `127.0.0.1:7000` に送った文字列が返る |
+| web-api | `wasi:http/handler`（`GET /health`、`GET /time`、`POST /echo`）。ランタイムが 10.0.2.15:80 で HTTP を受け付けゲストに渡す | `127.0.0.1:8080` に curl（`curl` が必要） |
+
+例: `INIT=runtime APP=web-api make image && INIT=runtime APP=web-api make test`。QEMU は virtio-net（user モード、ゲスト IP は Asterinas が固定で 10.0.2.15）にホストの 7000→7、8080→80 を転送する。Asterinas v0.19.0 は 0.0.0.0 への bind ができないため、アプリは 10.0.2.15 に bind する。
+
+ホストでは `apps/build.sh hello && cd runtime && cargo run -- ../build/hello.wasm`（web-api は `JADE_HTTP_ADDR=127.0.0.1:8080` を付ける）。
 
 ## ライセンス
 MIT（[LICENSE](LICENSE)）。

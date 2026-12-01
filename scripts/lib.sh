@@ -25,6 +25,16 @@ runtime)
     ;;
 esac
 
+# Which app jade-runtime runs when INIT=runtime (packed as /app.wasm).
+APP=${APP:-hello}
+case "$APP" in
+hello | tcp-echo | web-api) ;;
+*)
+    echo "error: APP must be 'hello', 'tcp-echo' or 'web-api' (got '$APP')" >&2
+    exit 2
+    ;;
+esac
+
 # Fail early with a clear message when docker is unusable.
 require_docker() {
     if ! command -v docker >/dev/null; then
@@ -50,7 +60,15 @@ if [ -n "${HTTPS_PROXY:-}" ]; then
 fi
 
 # QEMU command line (to run inside the dev container). Uses KVM when available.
+# Host ports 7000 (tcp-echo) and 8080 (web-api) are forwarded to guest ports 7 and 80;
+# the guest address 10.0.2.15 is fixed by Asterinas, so no DHCP is needed.
+# Without host networking the container must publish the ports (reachable on host loopback).
 qemu_docker_opts=()
+fwd_addr=127.0.0.1
+if [ -z "${HTTPS_PROXY:-}" ]; then
+    fwd_addr=0.0.0.0
+    qemu_docker_opts+=(-p 127.0.0.1:7000:7000 -p 127.0.0.1:8080:8080)
+fi
 qemu_cmd=(qemu-system-x86_64 -machine q35,kernel-irqchip=split)
 if [ -w /dev/kvm ]; then
     qemu_docker_opts+=(--device /dev/kvm)
@@ -62,5 +80,5 @@ qemu_cmd+=(-m 1G -smp 1 --no-reboot -display none -serial stdio -monitor none
     -kernel /root/jade_os/build/kernel.elf
     -initrd /root/jade_os/build/initramfs.cpio.gz
     -append "earlycon console=ttyS0 loglevel=warn"
-    -netdev user,id=net0
+    -netdev "user,id=net0,hostfwd=tcp:$fwd_addr:7000-:7,hostfwd=tcp:$fwd_addr:8080-:80"
     -device virtio-net-pci,netdev=net0,disable-legacy=on,disable-modern=off)
