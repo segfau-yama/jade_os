@@ -1,0 +1,3 @@
+[submodule "kernel/asterinas"]
+	path = kernel/asterinas
+	url = https://github.com/asterinas/asterinas

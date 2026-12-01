@@ -1,5 +1,7 @@
 # jade_os 開発計画
 
+> **決定事項**: カーネルは Asterinas（git submodule、タグ固定）／WASI は **0.3.1** を対象／ライセンスは MIT。
+
 ## 1. ゴール
 
 | # | 成果物 | 完了条件 |
@@ -25,7 +27,7 @@
 ```
 
 - `jade-runtime` はカーネルから見ると「唯一のユーザープロセス」。シェルや他の常駐物は置かない。
-- ランタイムは Wasmtime（Component Model + async、`wasi:*@0.3.x`）を採用。WASI 0.3 を実装済みの現実的な選択肢で、Rust 製・`no_std` 対応の方向があり、自作カーネル移行時に OS 依存部（`wasmtime-platform`）だけ差し替えやすい。
+- ランタイムは Wasmtime（Component Model + async、`wasi:*@0.3.1`）を採用。WASI 0.3 を実装済みの現実的な選択肢で、Rust 製・`no_std` 対応の方向があり、自作カーネル移行時に OS 依存部（`wasmtime-platform`）だけ差し替えやすい。
 - JIT（Cranelift）が移植の障害になる場合は **Pulley インタプリタ** へフォールバックする（mmap の実行権限が不要）。
 - 起動時のアプリは initramfs 同梱の `.wasm` を引数に実行（将来はアプリ選択を設定ファイル化）。
 
@@ -128,7 +130,5 @@ QEMU は `-nographic -serial stdio`、NIC は `virtio-net-pci` + user モード�
 | `wasm32-wasip3` ターゲット未整備 | p2 ビルド + コンポーネント変換、または `wit-bindgen` 直接 |
 | QEMU ネットワークテストの不安定さ | タイムアウト・リトライ・固定ポート転送、ログ保存 |
 
-## 9. 未決事項（ユーザー確認が望ましい）
-- ライセンス（旧リポジトリの LICENSE は削除済み。新しく決めるまで未設定）
-- 既存カーネルの取り込み方（git submodule 推奨）
+## 9. 未決事項
 - 開発ホストの要件（Linux + KVM 有無。無い場合は TCG で遅い）
