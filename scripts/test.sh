@@ -5,14 +5,14 @@
 #   INIT=runtime APP=tcp-echo: 127.0.0.1:7000 echoes what it receives
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
-# Env:   EXPECT, TIMEOUT (defaults: per-INIT string, 300 s). Log: build/logs/.
+# Env:   EXPECT, TIMEOUT (defaults: per-INIT string and timeout). Log: build/logs/.
 set -euo pipefail
 
 source "$(dirname "$0")/lib.sh"
 require_docker
 
 expect=${1:-${EXPECT:-$default_expect}}
-timeout=${2:-${TIMEOUT:-300}}
+timeout=${2:-${TIMEOUT:-$default_timeout}}
 mkdir -p "$root/build/logs"
 log=$root/build/logs/test-$(date +%Y%m%d-%H%M%S).log
 name=jade-os-test-$$

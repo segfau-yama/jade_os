@@ -6,7 +6,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/versions.env"
 dev_image=asterinas/dev:$DEV_IMAGE_TAG
 
-# Which binary becomes /init: "hello" (image/hello) or "runtime" (runtime/jade-runtime).
+# Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime) or "mesa"
+# (busybox + Mesa lavapipe rootfs, image/mesa; GPU investigation G1).
+default_timeout=300
 INIT=${INIT:-hello}
 case "$INIT" in
 hello)
@@ -19,8 +21,14 @@ runtime)
     init_bin=$root/runtime/target/x86_64-unknown-linux-musl/release/jade-runtime
     default_expect='Hello, WASI 0.3!'
     ;;
+mesa)
+    init_manifest=
+    init_bin=$root/build/mesa/rootfs
+    default_expect='llvmpipe'
+    default_timeout=1800
+    ;;
 *)
-    echo "error: INIT must be 'hello' or 'runtime' (got '$INIT')" >&2
+    echo "error: INIT must be 'hello', 'runtime' or 'mesa' (got '$INIT')" >&2
     exit 2
     ;;
 esac
@@ -76,9 +84,9 @@ if [ -w /dev/kvm ]; then
 else
     qemu_cmd+=(-accel tcg -cpu Icelake-Server,+x2apic)
 fi
-qemu_cmd+=(-m 1G -smp 1 --no-reboot -display none -serial stdio -monitor none
+qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -serial stdio -monitor none
     -kernel /root/jade_os/build/kernel.elf
     -initrd /root/jade_os/build/initramfs.cpio.gz
-    -append "earlycon console=ttyS0 loglevel=warn"
+    -append "earlycon console=ttyS0 loglevel=${KERNEL_LOGLEVEL:-warn}"
     -netdev "user,id=net0,hostfwd=tcp:$fwd_addr:7000-:7,hostfwd=tcp:$fwd_addr:8080-:80"
     -device virtio-net-pci,netdev=net0,disable-legacy=on,disable-modern=off)

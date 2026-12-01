@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot) and build/initramfs.cpio.gz
-# (static musl binary selected by INIT=hello|runtime as /init; with INIT=runtime the
+# (static musl binary selected by INIT=hello|runtime as /init, or the INIT=mesa rootfs directory; with INIT=runtime the
 # component apps/$APP, APP=hello|tcp-echo|web-api, is packed as /app.wasm). Requires docker
 # and the rust target x86_64-unknown-linux-musl on the host.
 set -euo pipefail
@@ -9,7 +9,11 @@ source "$(dirname "$0")/../scripts/lib.sh"
 require_docker
 
 mkdir -p "$root/build"
-cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
+if [ "$INIT" = mesa ]; then
+    "$root/image/mesa/rootfs.sh"
+else
+    cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
+fi
 extra_files=()
 if [ "$INIT" = runtime ]; then
     "$root/apps/build.sh" "$APP" "$root/build/app.wasm"
@@ -28,11 +32,13 @@ docker run "${docker_opts[@]}" \
     -v jade_os_osdk:/opt/osdk \
     -e CARGO_INSTALL_ROOT="/opt/osdk/$ASTERINAS_TAG" \
     -e "INIT_BIN=${init_bin#"$root/"}" \
-    -e "EXTRA_FILES=${extra_files[*]:-}" \
+    -e "INIT=$INIT" -e "EXTRA_FILES=${extra_files[*]:-}" \
     "$dev_image" bash -euo pipefail -c '
     export PATH=$CARGO_INSTALL_ROOT/bin:$PATH
     cd /root/jade_os
     image/mkinitramfs.sh "$INIT_BIN" build/initramfs.cpio.gz $EXTRA_FILES
+    # INIT=mesa only repacks the initramfs (the ~100 MB image is passed with -initrd).
+    [ "$INIT" != mesa ] || [ ! -f build/kernel.elf ] || exit 0
     cd kernel/asterinas
     command -v cargo-osdk >/dev/null || make install_osdk
     cd kernel
