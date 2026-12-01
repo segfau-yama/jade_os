@@ -65,3 +65,9 @@
 - 方針: Vulkan が Linux ABI を必要とするなら ABI 互換は残す。削れるものが極端に少なければ、そのまま Asterinas を使う。
 - 留意点（未検証）: (1) Mesa は ICD を `dlopen` するため、静的 musl のランタイムのままでは動かない可能性がある。(2) RTX 3060 では、Asterinas に DRM ドライバ（Nova/nouveau 系）を移植する必要があるかもしれない。(3) 削減方法はパッチ管理か fork かを、計測後に決める。
 - 影響: ADR-001 の撤退条件（Hermit への切替）はそのまま有効。PLAN.md の G3 と Phase 5 を更新した。
+
+## ADR-013 Asterinas は削減より GPU 対応を優先する（2026-12-01）
+- 決定: Asterinas の削減は strip・未使用 FS の除外など軽いものに留める。主力は GPU 対応（`docs/GPU_PLAN.md` の G1〜G4）に移す。
+- 根拠: 計測（`docs/KERNEL_TRIM.md`）で削減余地は全体の 2〜3 割程度、起動時間はほぼ変わらない。一方 GPU には、firmware ロード、PRIME/syncobj/fence、GPU VM、実機ドライバ本体という大きな不足がある。
+- 次の一手: G1（lavapipe でユーザー空間要件を検証。GPU 不要で QEMU TCG でできる）。
+- 未確認: ドライバ経路（nouveau 移植 / Nova 移植 / 自作）はまだ決めない。G1・G2 の結果を踏まえて決める。

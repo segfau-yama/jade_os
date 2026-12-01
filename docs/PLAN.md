@@ -108,7 +108,7 @@ QEMU は `-nographic -serial stdio`、NIC は `virtio-net-pci` + user モード�
 1. **計測（先に行う）**: ランタイムと Mesa が実際に使う syscall・ファイルシステム・ドライバを洗い出し、現在のカーネルの規模・サイズ・起動時間を記録する。
 2. **keep リスト**: 必要な機能を決める。Vulkan（Mesa）が Linux ABI（DRM の ioctl、mmap、dma-buf、futex、スレッド等）を要求するなら ABI 互換は残す。
 3. **削減**: 不要な syscall・ファイルシステム・ドライバを feature/設定で外す。パッチは `kernel/patches/` で管理するか、fork に切り替える（要判断）。各削減ごとに G2 のテストを回帰テストとして回す。
-4. **GPU**: RTX 3060（Ampere）向けに、DRM ドライバ（Nova/nouveau 系の移植 or 自作）と Mesa（NVK）の経路を再調査して決める（ADR-007）。ランタイム側は静的 musl のままでは ICD を `dlopen` できないため、動的リンクか Mesa の静的化が必要になる可能性がある。
+4. **GPU**（詳細は `docs/GPU_PLAN.md`、ADR-013）: RTX 3060（Ampere）向けに、DRM ドライバ（Nova/nouveau 系の移植 or 自作）と Mesa（NVK）の経路を再調査して決める（ADR-007）。ランタイム側は静的 musl のままでは ICD を `dlopen` できないため、動的リンクか Mesa の静的化が必要になる可能性がある。
 5. **撤退条件**: 削れるものが極端に少ないと分かった場合は、そのまま Asterinas を使い続ける。
 
 ## 7. サブエージェント割当
