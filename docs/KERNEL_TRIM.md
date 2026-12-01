@@ -66,7 +66,7 @@
 | `build/kernel.elf`（デバッグ情報込み） | 166,128,736 B（約 158 MiB） |
 | `size` の text / data / bss | 20,823,568 / 30,169 / 290,624 B |
 | 参考: initramfs（`/init` のみ、hello） | 215,365 B |
-| 参考: initramfs（jade-runtime＋app.wasm） | 約 5.2 MB（jade-runtime 静的 musl 15.4 MB を gzip） |
+| 参考: initramfs（jade-runtime＋app.wasm） | 約 5.2 MB（jade-runtime 静的 musl 15.4 MB を gzip。ADR-014 以降は約 2.1 MB） |
 
 ほぼデバッグ情報（`.debug_*`、`.symtab`、`.strtab`）で、strip して実機に載せるサイズは `size` の約 21 MB が目安。ホストの `strip` はこの ELF を認識しなかったため、strip 後の実サイズは未確認（OSDK の `build.strip_elf = true` で得られるはず。未検証）。
 

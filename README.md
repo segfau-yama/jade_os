@@ -20,7 +20,7 @@ make test       # 期待文字列がシリアルに出るまで待つ（EXPECT /
 make lint       # cargo fmt --check と clippy -D warnings
 ```
 
-`INIT=runtime make image && INIT=runtime make test` で PID1 を `runtime/`（jade-runtime）に切り替え、`APP`（`hello` 既定 | `tcp-echo` | `web-api`）のコンポーネントを `/app.wasm` として同梱して実行する。
+`INIT=runtime make image && INIT=runtime make test` で PID1 を `runtime/`（jade-runtime）に切り替え、`APP`（`hello` 既定 | `tcp-echo` | `web-api`）のコンポーネントを事前コンパイル（`runtime/jade-precompile`）して `/app.cwasm` として同梱し実行する（`CWASM_TARGET=native` 既定 | `pulley`、ADR-014）。
 
 | APP | 内容 | `make test` の確認 |
 | :-- | :-- | :-- |
@@ -30,7 +30,7 @@ make lint       # cargo fmt --check と clippy -D warnings
 
 例: `INIT=runtime APP=web-api make image && INIT=runtime APP=web-api make test`。QEMU は virtio-net（user モード、ゲスト IP は Asterinas が固定で 10.0.2.15）にホストの 7000→7、8080→80 を転送する。Asterinas v0.19.0 は 0.0.0.0 への bind ができないため、アプリは 10.0.2.15 に bind する。
 
-ホストでは `apps/build.sh hello && cd runtime && cargo run -- ../build/hello.wasm`（web-api は `JADE_HTTP_ADDR=127.0.0.1:8080` を付ける）。
+ホストでは `apps/build.sh hello && cd runtime && cargo run --release -p jade-precompile -- native ../build/hello.wasm ../build/hello.cwasm && cargo run -p jade-runtime -- ../build/hello.cwasm`（web-api は `JADE_HTTP_ADDR=127.0.0.1:8080` を付ける）。
 
 ## ライセンス
 MIT（[LICENSE](LICENSE)）。

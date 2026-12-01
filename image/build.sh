@@ -1,29 +1,47 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot) and build/initramfs.cpio.gz
 # (static musl binary selected by INIT=hello|runtime as /init, or the INIT=mesa rootfs directory; with INIT=runtime the
-# component apps/$APP, APP=hello|tcp-echo|web-api, is packed as /app.wasm). Requires docker
-# and the rust target x86_64-unknown-linux-musl on the host.
+# component apps/$APP, APP=hello|tcp-echo|web-api, is precompiled by runtime/jade-precompile and packed as
+# /app.cwasm; CWASM_TARGET=native (default)|pulley selects the code target and must match the runtime build).
+# Requires docker and the rust target x86_64-unknown-linux-musl on the host.
 set -euo pipefail
 
 source "$(dirname "$0")/../scripts/lib.sh"
 require_docker
 
+CWASM_TARGET=${CWASM_TARGET:-native}
+case "$CWASM_TARGET" in
+native | pulley) ;;
+*)
+    echo "error: CWASM_TARGET must be 'native' or 'pulley' (got '$CWASM_TARGET')" >&2
+    exit 2
+    ;;
+esac
+
 mkdir -p "$root/build"
 if [ "$INIT" = mesa ]; then
     "$root/image/mesa/rootfs.sh"
+elif [ "$INIT" = runtime ]; then
+    # -p keeps Cranelift (needed only by jade-precompile) out of the runtime's feature set.
+    runtime_features=()
+    [ "$CWASM_TARGET" = native ] || runtime_features+=(--features pulley)
+    cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl \
+        -p jade-runtime "${runtime_features[@]}"
 else
     cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
 fi
 extra_files=()
 if [ "$INIT" = runtime ]; then
-    "$root/apps/build.sh" "$APP" "$root/build/app.wasm"
+    "$root/apps/build.sh" "$APP" "$root/build/$APP.wasm"
+    cargo run --release --manifest-path "$init_manifest" -p jade-precompile -- \
+        "$CWASM_TARGET" "$root/build/$APP.wasm" "$root/build/app.cwasm"
     # Capabilities beyond stdio, read by jade-runtime as /app.caps: only tcp-echo needs the network.
     rm -f "$root/build/app.caps"
     if [ "$APP" = tcp-echo ]; then
         echo net >"$root/build/app.caps"
         extra_files+=(build/app.caps)
     fi
-    extra_files+=(build/app.wasm)
+    extra_files+=(build/app.cwasm)
 fi
 
 # Named volumes cache the crate registry and the installed cargo-osdk between runs.

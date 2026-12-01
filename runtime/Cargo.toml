@@ -1,5 +1,5 @@
 [workspace]
-members = ["jade-runtime"]
+members = ["jade-engine", "jade-precompile", "jade-runtime"]
 resolver = "2"
 
 [profile.release]

@@ -1,0 +1,8 @@
+[package]
+name = "jade-engine"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Features are chosen by the user crates: jade-runtime has no compiler, jade-precompile has Cranelift.
+wasmtime = { version = "=51.0.0", default-features = false }

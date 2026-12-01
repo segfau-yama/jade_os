@@ -7,8 +7,9 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
+use jade_engine::Target;
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{format_err, Config, Engine, Result, Store};
+use wasmtime::{format_err, Engine, Result, Store};
 use wasmtime_wasi::p3::bindings::Command;
 use wasmtime_wasi::sockets::SocketAddrUse;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
@@ -16,7 +17,7 @@ use wasmtime_wasi_http::p3::bindings::Service;
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
 /// App started when no path is given (jade_os boots jade-runtime without arguments).
-const DEFAULT_APP: &str = "/app.wasm";
+const DEFAULT_APP: &str = "/app.cwasm";
 
 /// Address of a `wasi:http/service` app. Asterinas cannot bind 0.0.0.0, so this is the fixed
 /// address of its virtio-net interface. Override with `JADE_HTTP_ADDR` (e.g. on a dev host).
@@ -57,7 +58,7 @@ enum Kind {
     Service,
 }
 
-/// Whether the capabilities file next to the app (`/app.wasm` -> `/app.caps`) grants the guest
+/// Whether the capabilities file next to the app (`/app.cwasm` -> `/app.caps`) grants the guest
 /// network access. A missing file grants nothing. Written by `image/build.sh` per app.
 fn guest_may_use_network(app: &str) -> bool {
     std::fs::read_to_string(Path::new(app).with_extension("caps"))
@@ -122,21 +123,26 @@ fn is_wasi_03(name: &str) -> bool {
         .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Component binaries start with `\0asm` followed by version 0x0d and layer 1.
-fn is_component(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\0asm\x0d\0\x01\0")
+/// Compiled components (`jade-precompile`) are ELF files; a plain `.wasm` starts with `\0asm`.
+fn is_cwasm(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x7fELF")
 }
 
 async fn run(path: &str) -> Result<()> {
     let bytes = std::fs::read(path).map_err(|e| format_err!("cannot read `{path}`: {e}"))?;
-    if !is_component(&bytes) {
-        return Err(format_err!("`{path}` is not a WebAssembly component"));
+    if !is_cwasm(&bytes) {
+        return Err(format_err!(
+            "`{path}` is not a precompiled component (.cwasm); run it through jade-precompile first"
+        ));
     }
 
-    let mut config = Config::new();
-    config.wasm_component_model_async(true);
-    let engine = Engine::new(&config)?;
-    let component = Component::new(&engine, &bytes)?;
+    let target = Target::from_pulley_feature(cfg!(feature = "pulley"));
+    let engine = Engine::new(&jade_engine::config(target)?)?;
+    // SAFETY: `Component::deserialize` trusts its input to be output of `Engine::precompile_component`;
+    // arbitrary bytes can execute arbitrary code. The file is the app baked into the initramfs by
+    // image/build.sh (or a path the operator passes), never network input. Wasmtime still rejects
+    // artifacts from another Wasmtime version, target or configuration.
+    let component = unsafe { Component::deserialize(&engine, &bytes)? };
     let kind = check_p3(&component, &engine)?;
 
     let mut linker = Linker::new(&engine);
@@ -202,8 +208,8 @@ mod tests {
     }
 
     #[test]
-    fn detects_component_header() {
-        assert!(is_component(b"\0asm\x0d\0\x01\0rest"));
-        assert!(!is_component(b"\0asm\x01\0\0\0"));
+    fn detects_compiled_component() {
+        assert!(is_cwasm(b"\x7fELF\x02\x01"));
+        assert!(!is_cwasm(b"\0asm\x0d\0\x01\0"));
     }
 }

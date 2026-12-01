@@ -71,3 +71,12 @@
 - 根拠: 計測（`docs/KERNEL_TRIM.md`）で削減余地は全体の 2〜3 割程度、起動時間はほぼ変わらない。一方 GPU には、firmware ロード、PRIME/syncobj/fence、GPU VM、実機ドライバ本体という大きな不足がある。
 - 次の一手: G1（lavapipe でユーザー空間要件を検証。GPU 不要で QEMU TCG でできる）。
 - 未確認: ドライバ経路（nouveau 移植 / Nova 移植 / 自作）はまだ決めない。G1・G2 の結果を踏まえて決める。
+
+## ADR-014 jade-runtime は Cranelift を外し、事前コンパイル済み .cwasm を読む（2026-12-01）
+- 決定: 採用。jade-runtime は wasmtime の features を `runtime` + `component-model-async` のみにし（`cranelift` を除去、`cargo tree -p jade-runtime` に cranelift-codegen/wasmtime-internal-cranelift なし）、`Component::deserialize`（unsafe）で `/app.cwasm` を読む。コンパイルはホスト側の `runtime/jade-precompile`（`Engine::precompile_component`）が行い、`image/build.sh` が APP ごとに `build/app.cwasm` を作る。旧 JIT 経路は残さない（cargo feature `jit` も作らない。必要なら git 履歴から戻す）。
+- 設定の共有: `runtime/jade-engine` が `Config`（`component_model_async` と明示ターゲット）を 1 か所で定義し、両者が使う。
+- ターゲット: `native`（x86_64-unknown-linux-musl、既定）と `pulley`（pulley64 インタプリタ）。runtime は cargo feature `pulley`、イメージは `CWASM_TARGET=pulley`（`image/build.sh` が両方を揃える）。どちらも hello / tcp-echo / web-api が PASS。
+- native は必ず明示ターゲットでコンパイルする。省略するとビルドホストの CPU 機能（実測: has_avx_vnni）が埋め込まれ、QEMU ゲストで「compilation setting ... not available on the host」で起動に失敗した。明示ターゲットは基準 x86_64 のコードになり、どの CPU でも読める。
+- 効果（計測は docs ではなく報告に記載、TCG）: jade-runtime 15.4→5.65 MB（strip 済み。pulley 5.76 MB）、initramfs 約 5.2→約 2.1 MB、`make test` 完了まで約 26〜44→約 10〜13 秒（JIT コンパイル分が消える）。.cwasm は native 178〜345 KB、pulley 223〜312 KB。web-api の応答は QEMU/curl 起動が支配的で差が出ない（200 リクエスト 17〜18 秒、全て 200）。
+- 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（ELF でなければ明示エラー）。
+- 未確認: 実行時の性能（CPU バウンドのアプリでの native と Pulley の差。Pulley は数倍遅い見込みだが未計測）。

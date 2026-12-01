@@ -1,0 +1,8 @@
+[package]
+name = "jade-precompile"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+jade-engine = { path = "../jade-engine" }
+wasmtime = { version = "=51.0.0", default-features = false, features = ["cranelift", "runtime", "component-model-async", "pulley"] }

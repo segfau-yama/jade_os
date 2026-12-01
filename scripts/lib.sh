@@ -33,7 +33,7 @@ mesa)
     ;;
 esac
 
-# Which app jade-runtime runs when INIT=runtime (packed as /app.wasm).
+# Which app jade-runtime runs when INIT=runtime (packed as /app.cwasm).
 APP=${APP:-hello}
 case "$APP" in
 hello | tcp-echo | web-api) ;;
