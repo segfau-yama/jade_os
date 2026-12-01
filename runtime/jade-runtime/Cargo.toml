@@ -15,6 +15,6 @@ wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p3
 wasmtime-wasi-http = { version = "=51.0.0", default-features = false, features = ["p3"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 futures = { version = "0.3", default-features = false, features = ["alloc", "async-await"] }
-tokio = { version = "1", features = ["rt", "macros", "net", "sync", "time"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "time"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 http-body-util = "0.1.5"

@@ -56,7 +56,7 @@
 ## ADR-011 ゲスト権限の絞り込みとサーバ制限（2026-12-01）
 - 権限は種別とアプリごとの `/app.caps`（`/app.wasm` と同じ場所、1 行 1 権限、現状 `net` のみ）で決める。`image/build.sh` が APP から生成し（tcp-echo のみ `net`、他は作らない。古いファイルは削除）、jade-runtime が起動時に読む。PID1 には環境変数を渡せず、アプリごとの設定を image に同梱できるため、環境変数・実行時フラグより単純。
 - 常時: stdio と args のみ。service（web-api）は HTTP をホストが処理するためゲストにソケット権限を付けない。command は `net` がある場合のみ `inherit_network` + `allow_tcp`。`socket_addr_check` で TCP の bind/listen は 10.0.2.15 のみ、accept は許可、outbound connect は拒否。UDP と名前解決は無効のまま。
-- サーバ制限（`server.rs`）: 同時接続 64（Semaphore）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（Content-Length と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
+- サーバ制限（`server.rs`）: 同時接続 64（処理中の接続数で制限）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（hyper の `size_hint`（Content-Length）と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
 - `accept` の一時的エラーはログして 100 ms 待って再試行する（PID1 が終了すると kernel panic のため）。ゲストの Err・転送失敗は stderr にログして 500 を返す。
 
 ## ADR-012 自作カーネルをやめ、Asterinas を最小化する（2026-12-01）
@@ -74,9 +74,9 @@
 
 ## ADR-014 jade-runtime は Cranelift を外し、事前コンパイル済み .cwasm を読む（2026-12-01）
 - 決定: 採用。jade-runtime は wasmtime の features を `runtime` + `component-model-async` のみにし（`cranelift` を除去、`cargo tree -p jade-runtime` に cranelift-codegen/wasmtime-internal-cranelift なし）、`Component::deserialize`（unsafe）で `/app.cwasm` を読む。コンパイルはホスト側の `runtime/jade-precompile`（`Engine::precompile_component`）が行い、`image/build.sh` が APP ごとに `build/app.cwasm` を作る。旧 JIT 経路は残さない（cargo feature `jit` も作らない。必要なら git 履歴から戻す）。
-- 設定の共有: `runtime/jade-engine` が `Config`（`component_model_async` と明示ターゲット）を 1 か所で定義し、両者が使う。
+- 設定の共有: `runtime/jade-engine` が `Config`（`component_model_async` と明示ターゲット）と `Engine` の生成を 1 か所で定義し、両者が使う。
 - ターゲット: `native`（x86_64-unknown-linux-musl、既定）と `pulley`（pulley64 インタプリタ）。runtime は cargo feature `pulley`、イメージは `CWASM_TARGET=pulley`（`image/build.sh` が両方を揃える）。どちらも hello / tcp-echo / web-api が PASS。
 - native は必ず明示ターゲットでコンパイルする。省略するとビルドホストの CPU 機能（実測: has_avx_vnni）が埋め込まれ、QEMU ゲストで「compilation setting ... not available on the host」で起動に失敗した。明示ターゲットは基準 x86_64 のコードになり、どの CPU でも読める。
 - 効果（計測は docs ではなく報告に記載、TCG）: jade-runtime 15.4→5.65 MB（strip 済み。pulley 5.76 MB）、initramfs 約 5.2→約 2.1 MB、`make test` 完了まで約 26〜44→約 10〜13 秒（JIT コンパイル分が消える）。.cwasm は native 178〜345 KB、pulley 223〜312 KB。web-api の応答は QEMU/curl 起動が支配的で差が出ない（200 リクエスト 17〜18 秒、全て 200）。
-- 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（ELF でなければ明示エラー）。
+- 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（`Engine::detect_precompiled` でコンポーネントと判定できなければ明示エラー）。
 - 未確認: 実行時の性能（CPU バウンドのアプリでの native と Pulley の差。Pulley は数倍遅い見込みだが未計測）。
