@@ -29,3 +29,10 @@
 ## ADR-006 jade-runtime は musl 静的 + Cranelift JIT（2026-12-01）
 - `x86_64-unknown-linux-musl` で静的リンク（static-pie、release 約 14 MB）。wasmtime の C ヘルパのコンパイルに `x86_64-linux-musl-gcc` を要求されるため、`.cargo/config.toml` で `CC_x86_64_unknown_linux_musl=cc`（ホストの cc）を指定。
 - Asterinas v0.19.0（QEMU TCG）上で Cranelift JIT がそのまま動作し、`Hello, WASI 0.3!` がシリアルに出ることを実測した。カーネルパッチは不要。よって Pulley へのフォールバックは採らない（必要になった場合に備え、選択肢として残す）。
+
+## ADR-007 GPU の最終ターゲット（2026-12-01）
+- 目標: 最終的に NVIDIA RTX 3060（Ampere、GA106）の実機で Vulkan を動かす。QEMU 段階では GPU を扱わない。
+- 現状（ウェブ調査、一次情報での確認は不十分）: 実機 GPU ドライバを持つ成熟した Rust 製カーネルは見つからなかった。Asterinas は初期の DRM サブシステムと CPU 描画（llvmpipe）まで。
+- 方針: Mesa のドライバは Linux の DRM を前提にしているため、Linux 互換 ABI を持つカーネルで DRM 相当を用意し、Mesa（NVK 等）を使う経路を第一候補とする。Linux 側の Rust 製 NVIDIA ドライバ Nova は参考にする。
+- 判断時期: Phase 5（自作カーネル）の前に、RTX 3060 向けの経路（GSP ファームウェア、PCI パススルーでの QEMU 検証を含む）を再調査して決める。それまでカーネルは Asterinas のまま進める。
+- 未確認: Nova/NVK が Ampere で実用になる時期、Asterinas への DRM 移植量。
