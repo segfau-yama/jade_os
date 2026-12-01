@@ -9,5 +9,18 @@
 
 計画の詳細は [docs/PLAN.md](docs/PLAN.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
 
+## ビルドと起動
+前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl` ターゲット。バージョンは [versions.env](versions.env) で固定。
+
+```sh
+git submodule update --init
+make image      # build/kernel.elf と build/initramfs.cpio.gz を生成
+make run        # QEMU で起動（シリアルは stdout、RUN_TIMEOUT=秒 で停止）
+make test       # 期待文字列がシリアルに出るまで待つ（EXPECT / TIMEOUT で変更、ログは build/logs/）
+make lint       # cargo fmt --check と clippy -D warnings
+```
+
+`INIT=runtime make image` で PID1 を `runtime/`（jade-runtime）に切り替える（既定は `image/hello`）。ホストでは `cd runtime && cargo run`。
+
 ## ライセンス
 MIT（[LICENSE](LICENSE)）。

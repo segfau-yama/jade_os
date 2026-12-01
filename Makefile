@@ -1,7 +1,21 @@
-.PHONY: image run
+# INIT=hello (default) or INIT=runtime selects the binary packed as /init.
+.PHONY: build image run test lint clean
 
-image:
+build image:
 	image/build.sh
 
 run:
 	scripts/run.sh
+
+test:
+	scripts/test.sh
+
+lint:
+	@set -e; for m in image/hello runtime; do \
+		echo "== lint $$m"; \
+		cargo fmt --check --manifest-path $$m/Cargo.toml --all; \
+		cargo clippy --manifest-path $$m/Cargo.toml --all-targets -- -D warnings; \
+	done
+
+clean:
+	rm -rf build image/hello/target runtime/target kernel/asterinas/target
