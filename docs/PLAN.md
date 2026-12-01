@@ -8,7 +8,7 @@
 | :-- | :-- | :-- |
 | G1 | QEMU 上で起動し、WASI 0.3 ランタイムだけが動く OS イメージ | `make run` で起動し、シリアルに `.wasm` コンポーネントの出力が出る |
 | G2 | 動作確認用プログラム 3 種（Hello World / Web API / TCP socket） | 下記 §5 の受け入れテストが QEMU 上で自動で通る |
-| G3 | 自作 Rust カーネル（G1・G2 の後） | 既存カーネルを置換しても G2 のテストがそのまま通る |
+| G3 | Asterinas の最小化（G1・G2 の後。ADR-012） | 削減後のカーネルでも G2 のテストがそのまま通り、RTX 3060 で Vulkan が動く |
 
 非ゴール: 実機対応、GUI、WASI 0.3 以外の ABI（POSIX アプリ、WASI p1/p2 の保証）、マルチユーザー。
 
@@ -20,7 +20,7 @@
 ├─────────────────────────────────────────┤
 │ jade-runtime  (Wasmtime 埋め込み, p3 のみ) │  PID 1 として起動
 ├─────────────────────────────────────────┤
-│ 既存 Rust カーネル  → (後) 自作カーネル      │
+│ Asterinas（最小化して使う。ADR-012）        │
 ├─────────────────────────────────────────┤
 │ QEMU (x86_64, virtio-net, serial)        │
 └─────────────────────────────────────────┘
@@ -103,8 +103,13 @@ QEMU は `-nographic -serial stdio`、NIC は `virtio-net-pci` + user モード�
 - `code-reviewer`（sonnet）による差分レビュー、clippy/rustfmt をゼロ警告に。
 - README に起動手順、`docs/` にアーキテクチャと移植メモ。
 
-### Phase 5: 自作カーネル（ランタイム移植完了後）
-別途詳細計画を立てる。概略: `bootloader`（UEFI/BIOS）→ ページング/ヒープ → 割り込み/タイマー → スケジューラ（単一プロセス + async executor で足りる想定）→ virtio-net + `smoltcp` → ランタイムが要求する OS 依存部（`wasmtime-platform`・時刻・乱数・ソケット）を **カーネル内蔵 or 最小 syscall** で提供。Phase 3 のテストを回帰テストとして使う。
+### Phase 5: Asterinas の最小化と GPU（方針転換。ADR-012）
+自作カーネルは作らない。Asterinas を「WASI ランタイム・Vulkan・ハードウェアドライバが動く最小のカーネル」へ削る。
+1. **計測（先に行う）**: ランタイムと Mesa が実際に使う syscall・ファイルシステム・ドライバを洗い出し、現在のカーネルの規模・サイズ・起動時間を記録する。
+2. **keep リスト**: 必要な機能を決める。Vulkan（Mesa）が Linux ABI（DRM の ioctl、mmap、dma-buf、futex、スレッド等）を要求するなら ABI 互換は残す。
+3. **削減**: 不要な syscall・ファイルシステム・ドライバを feature/設定で外す。パッチは `kernel/patches/` で管理するか、fork に切り替える（要判断）。各削減ごとに G2 のテストを回帰テストとして回す。
+4. **GPU**: RTX 3060（Ampere）向けに、DRM ドライバ（Nova/nouveau 系の移植 or 自作）と Mesa（NVK）の経路を再調査して決める（ADR-007）。ランタイム側は静的 musl のままでは ICD を `dlopen` できないため、動的リンクか Mesa の静的化が必要になる可能性がある。
+5. **撤退条件**: 削れるものが極端に少ないと分かった場合は、そのまま Asterinas を使い続ける。
 
 ## 7. サブエージェント割当
 

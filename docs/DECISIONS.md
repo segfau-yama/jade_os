@@ -58,3 +58,10 @@
 - 常時: stdio と args のみ。service（web-api）は HTTP をホストが処理するためゲストにソケット権限を付けない。command は `net` がある場合のみ `inherit_network` + `allow_tcp`。`socket_addr_check` で TCP の bind/listen は 10.0.2.15 のみ、accept は許可、outbound connect は拒否。UDP と名前解決は無効のまま。
 - サーバ制限（`server.rs`）: 同時接続 64（Semaphore）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（Content-Length と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
 - `accept` の一時的エラーはログして 100 ms 待って再試行する（PID1 が終了すると kernel panic のため）。ゲストの Err・転送失敗は stderr にログして 500 を返す。
+
+## ADR-012 自作カーネルをやめ、Asterinas を最小化する（2026-12-01）
+- 決定: Phase 5 の自作カーネルは行わない。Asterinas から、WASI ランタイム・Vulkan・ハードウェアドライバに不要な機能を削って最小のカーネルにする。
+- 理由: 車輪の再発明をなくせる、1 から実装するより容易、構成が「WASI + ハードウェアドライバ」に簡潔になる。
+- 方針: Vulkan が Linux ABI を必要とするなら ABI 互換は残す。削れるものが極端に少なければ、そのまま Asterinas を使う。
+- 留意点（未検証）: (1) Mesa は ICD を `dlopen` するため、静的 musl のランタイムのままでは動かない可能性がある。(2) RTX 3060 では、Asterinas に DRM ドライバ（Nova/nouveau 系）を移植する必要があるかもしれない。(3) 削減方法はパッチ管理か fork かを、計測後に決める。
+- 影響: ADR-001 の撤退条件（Hermit への切替）はそのまま有効。PLAN.md の G3 と Phase 5 を更新した。
