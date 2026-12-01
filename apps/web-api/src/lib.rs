@@ -2,10 +2,14 @@
 
 use wasip3::clocks::system_clock;
 use wasip3::http::types::{ErrorCode, Fields, Method, Request, Response};
-use wasip3::wit_bindgen::spawn_local;
+use wasip3::wit_bindgen::{spawn_local, StreamResult};
 use wasip3::{wit_future, wit_stream};
 
 wasip3::http::service::export!(WebApi);
+
+/// Same limit as jade-runtime's host-side check; the guest does not buffer more than this.
+const MAX_BODY_BYTES: usize = 1 << 20;
+const CHUNK: usize = 4096;
 
 struct WebApi;
 
@@ -31,11 +35,22 @@ impl wasip3::exports::http::handler::Guest for WebApi {
     }
 }
 
+/// Reads the whole request body; fails with `HttpRequestBodySize` beyond `MAX_BODY_BYTES`.
 async fn read_body(request: Request) -> Result<Vec<u8>, ErrorCode> {
     let (result_tx, result_rx) = wit_future::new(|| Ok(()));
-    let (body, trailers) = Request::consume_body(request, result_rx);
+    let (mut stream, trailers) = Request::consume_body(request, result_rx);
     drop(result_tx);
-    let body = body.collect().await;
+    let mut body = Vec::new();
+    loop {
+        let (status, chunk) = stream.read(Vec::with_capacity(CHUNK)).await;
+        body.extend(chunk);
+        if body.len() > MAX_BODY_BYTES {
+            return Err(ErrorCode::HttpRequestBodySize(Some(body.len() as u64)));
+        }
+        if !matches!(status, StreamResult::Complete(_)) {
+            break;
+        }
+    }
     trailers.await?;
     Ok(body)
 }

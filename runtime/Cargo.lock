@@ -627,6 +627,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyper-util"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "hyper",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -768,7 +782,9 @@ name = "jade-runtime"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "http-body-util",
  "hyper",
+ "hyper-util",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",

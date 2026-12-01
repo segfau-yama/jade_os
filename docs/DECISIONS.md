@@ -23,7 +23,7 @@
 
 ## ADR-005 hello は wasm32-unknown-unknown + wasm-tools（2026-12-01）
 - `wasip3` crate を `wasm32-wasip2` でビルドすると、std が使われなくても `wasi:io/poll@0.2.9` や `wasi:cli/environment@0.2.9` 等の p2 import がコンポーネントに残り、p3 のみ受理するランタイムが拒否する。
-- 採用: `wasm32-unknown-unknown` で cdylib をビルドし、`wasm-tools component new` でコンポーネント化（import は `wasi:cli/{types,stdin,stdout}@0.3.2` のみ）。`apps/hello/build.sh`。wasm-tools は `cargo install wasm-tools`（確認時は 1.263.0）。
+- 採用: `wasm32-unknown-unknown` で cdylib をビルドし、`wasm-tools component new` でコンポーネント化（import は `wasi:cli/{types,stdin,stdout}@0.3.2` のみ）。`apps/build.sh`。wasm-tools は `cargo install wasm-tools`（確認時は 1.263.0）。
 - 標準出力は `println!` ではなく `wasip3::cli::stdout::write_via_stream` を使う。
 
 ## ADR-006 jade-runtime は musl 静的 + Cranelift JIT（2026-12-01）
@@ -52,3 +52,9 @@
 ## ADR-010 APP による同梱アプリの選択（2026-12-01）
 - `INIT=runtime` のとき `APP=hello|tcp-echo|web-api`（既定 hello）を `build/app.wasm` として initramfs の `/app.wasm` に入れ、jade-runtime は引数なしでこれを実行する（旧 `/hello.wasm` から変更）。1 イメージ 1 アプリ。
 - ビルドは `apps/build.sh <app> [out]` に共通化（`apps/hello/build.sh` は廃止）。ゲストは ADR-005 と同じ `wasm32-unknown-unknown` + `wasm-tools component new`。
+
+## ADR-011 ゲスト権限の絞り込みとサーバ制限（2026-12-01）
+- 権限は種別とアプリごとの `/app.caps`（`/app.wasm` と同じ場所、1 行 1 権限、現状 `net` のみ）で決める。`image/build.sh` が APP から生成し（tcp-echo のみ `net`、他は作らない。古いファイルは削除）、jade-runtime が起動時に読む。PID1 には環境変数を渡せず、アプリごとの設定を image に同梱できるため、環境変数・実行時フラグより単純。
+- 常時: stdio と args のみ。service（web-api）は HTTP をホストが処理するためゲストにソケット権限を付けない。command は `net` がある場合のみ `inherit_network` + `allow_tcp`。`socket_addr_check` で TCP の bind/listen は 10.0.2.15 のみ、accept は許可、outbound connect は拒否。UDP と名前解決は無効のまま。
+- サーバ制限（`server.rs`）: 同時接続 64（Semaphore）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（Content-Length と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
+- `accept` の一時的エラーはログして 100 ms 待って再試行する（PID1 が終了すると kernel panic のため）。ゲストの Err・転送失敗は stderr にログして 500 を返す。

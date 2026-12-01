@@ -4,10 +4,13 @@
 mod server;
 
 use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::Path;
 
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{format_err, Config, Engine, Result, Store};
 use wasmtime_wasi::p3::bindings::Command;
+use wasmtime_wasi::sockets::SocketAddrUse;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::p3::bindings::Service;
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
@@ -18,6 +21,9 @@ const DEFAULT_APP: &str = "/app.wasm";
 /// Address of a `wasi:http/service` app. Asterinas cannot bind 0.0.0.0, so this is the fixed
 /// address of its virtio-net interface. Override with `JADE_HTTP_ADDR` (e.g. on a dev host).
 const DEFAULT_HTTP_ADDR: &str = "10.0.2.15:80";
+
+/// The only address a guest may bind (the virtio-net interface); see `DEFAULT_HTTP_ADDR`.
+const GUEST_BIND_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 15));
 
 pub struct State {
     ctx: WasiCtx,
@@ -49,6 +55,37 @@ impl WasiView for State {
 enum Kind {
     Command,
     Service,
+}
+
+/// Whether the capabilities file next to the app (`/app.wasm` -> `/app.caps`) grants the guest
+/// network access. A missing file grants nothing. Written by `image/build.sh` per app.
+fn guest_may_use_network(app: &str) -> bool {
+    std::fs::read_to_string(Path::new(app).with_extension("caps"))
+        .is_ok_and(|caps| caps.lines().any(|line| line.trim() == "net"))
+}
+
+/// Guest permissions: stdio and args always. Only a command granted `net` may listen on TCP
+/// (bind restricted to `GUEST_BIND_IP`, no outbound connects). A service never gets sockets:
+/// the host serves HTTP for it. UDP and name lookup stay denied.
+fn guest_ctx(kind: &Kind, net: bool) -> WasiCtx {
+    let mut builder = WasiCtx::builder();
+    builder.inherit_stdio().inherit_args();
+    if matches!(kind, Kind::Command) && net {
+        builder
+            .inherit_network()
+            .allow_tcp(true)
+            .allow_udp(false)
+            .allow_ip_name_lookup(false)
+            .socket_addr_check(|addr, use_| {
+                let allowed = match use_ {
+                    SocketAddrUse::TcpBind | SocketAddrUse::TcpListen => addr.ip() == GUEST_BIND_IP,
+                    SocketAddrUse::TcpAccept => true,
+                    _ => false,
+                };
+                Box::pin(async move { allowed })
+            });
+    }
+    builder.build()
 }
 
 /// Core of the p3 check: accepts only `wasi:*@0.3.x` imports and requires a `wasi:cli/run@0.3.x`
@@ -106,12 +143,7 @@ async fn run(path: &str) -> Result<()> {
     wasmtime_wasi::p3::add_to_linker(&mut linker)?;
     wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
     let state = State {
-        ctx: WasiCtx::builder()
-            .inherit_stdio()
-            .inherit_args()
-            .inherit_network()
-            .allow_tcp(true)
-            .build(),
+        ctx: guest_ctx(&kind, guest_may_use_network(path)),
         http: WasiHttpCtx::new(),
         hooks: server::NoOutgoingRequests,
         table: ResourceTable::new(),

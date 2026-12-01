@@ -13,6 +13,12 @@ cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-l
 extra_files=()
 if [ "$INIT" = runtime ]; then
     "$root/apps/build.sh" "$APP" "$root/build/app.wasm"
+    # Capabilities beyond stdio, read by jade-runtime as /app.caps: only tcp-echo needs the network.
+    rm -f "$root/build/app.caps"
+    if [ "$APP" = tcp-echo ]; then
+        echo net >"$root/build/app.caps"
+        extra_files+=(build/app.caps)
+    fi
     extra_files+=(build/app.wasm)
 fi
 
