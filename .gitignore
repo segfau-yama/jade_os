@@ -1,2 +1,5 @@
-.*.un~
+target/
+build/
 *.img
+*.iso
+*.qcow2
