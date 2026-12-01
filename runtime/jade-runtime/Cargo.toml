@@ -2,3 +2,9 @@
 name = "jade-runtime"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+# Pinned: WASI p3 support in wasmtime-wasi is experimental and not semver-stable.
+wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "cranelift", "component-model-async"] }
+wasmtime-wasi = { version = "=51.0.0", default-features = false, features = ["p3"] }
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -11,7 +11,7 @@ test:
 	scripts/test.sh
 
 lint:
-	@set -e; for m in image/hello runtime; do \
+	@set -e; for m in image/hello runtime apps/hello; do \
 		echo "== lint $$m"; \
 		cargo fmt --check --manifest-path $$m/Cargo.toml --all; \
 		cargo clippy --manifest-path $$m/Cargo.toml --all-targets -- -D warnings; \

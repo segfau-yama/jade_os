@@ -10,7 +10,7 @@
 計画の詳細は [docs/PLAN.md](docs/PLAN.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
 
 ## ビルドと起動
-前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl` ターゲット。バージョンは [versions.env](versions.env) で固定。
+前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき hello.wasm のビルドに使用）。バージョンは [versions.env](versions.env) で固定。
 
 ```sh
 git submodule update --init
@@ -20,7 +20,7 @@ make test       # 期待文字列がシリアルに出るまで待つ（EXPECT /
 make lint       # cargo fmt --check と clippy -D warnings
 ```
 
-`INIT=runtime make image` で PID1 を `runtime/`（jade-runtime）に切り替える（既定は `image/hello`）。ホストでは `cd runtime && cargo run`。
+`INIT=runtime make image && INIT=runtime make test` で PID1 を `runtime/`（jade-runtime）に切り替え、同梱の `/hello.wasm`（`apps/hello`）を実行して `Hello, WASI 0.3!` を確認する（既定の PID1 は `image/hello`）。ホストでは `apps/hello/build.sh && cd runtime && cargo run -- ../build/hello.wasm`。
 
 ## ライセンス
 MIT（[LICENSE](LICENSE)）。

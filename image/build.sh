@@ -9,6 +9,11 @@ require_docker
 
 mkdir -p "$root/build"
 cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
+extra_files=()
+if [ "$INIT" = runtime ]; then
+    "$root/apps/hello/build.sh" "$root/build/hello.wasm"
+    extra_files+=(build/hello.wasm)
+fi
 
 # Named volumes cache the crate registry and the installed cargo-osdk between runs.
 docker run "${docker_opts[@]}" \
@@ -16,10 +21,11 @@ docker run "${docker_opts[@]}" \
     -v jade_os_osdk:/opt/osdk \
     -e CARGO_INSTALL_ROOT="/opt/osdk/$ASTERINAS_TAG" \
     -e "INIT_BIN=${init_bin#"$root/"}" \
+    -e "EXTRA_FILES=${extra_files[*]:-}" \
     "$dev_image" bash -euo pipefail -c '
     export PATH=$CARGO_INSTALL_ROOT/bin:$PATH
     cd /root/jade_os
-    image/mkinitramfs.sh "$INIT_BIN" build/initramfs.cpio.gz
+    image/mkinitramfs.sh "$INIT_BIN" build/initramfs.cpio.gz $EXTRA_FILES
     cd kernel/asterinas
     command -v cargo-osdk >/dev/null || make install_osdk
     cd kernel

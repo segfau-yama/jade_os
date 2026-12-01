@@ -17,7 +17,7 @@ hello)
 runtime)
     init_manifest=$root/runtime/Cargo.toml
     init_bin=$root/runtime/target/x86_64-unknown-linux-musl/release/jade-runtime
-    default_expect='jade-runtime started (pid 1)'
+    default_expect='Hello, WASI 0.3!'
     ;;
 *)
     echo "error: INIT must be 'hello' or 'runtime' (got '$INIT')" >&2
