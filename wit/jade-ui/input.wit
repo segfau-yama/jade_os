@@ -1,0 +1,63 @@
+package jade:ui@0.1.0;
+
+/// Keyboard and mouse, from Linux evdev (EV_KEY and EV_REL only).
+interface input {
+  use types.{error-code};
+  use wasi:clocks/monotonic-clock@0.3.2.{mark};
+
+  enum key-state {
+    released,
+    pressed,
+    /// Autorepeat from the device. The host does not synthesize it.
+    repeat,
+  }
+
+  /// A keyboard key. `code` is the Linux `KEY_*` value of `linux/input-event-codes.h` (KEY_A = 30);
+  /// turning it into text (layout, Shift, IME) is up to the guest.
+  record key-event {
+    code: u16,
+    state: key-state,
+  }
+
+  /// The pointer moved. `dx`/`dy` are the raw relative motion; `x`/`y` are the position the host
+  /// accumulated from it, clamped to the screen.
+  record pointer-move {
+    dx: s32,
+    dy: s32,
+    x: u32,
+    y: u32,
+  }
+
+  /// A mouse button. `code` is the Linux `BTN_*` value (BTN_LEFT = 272).
+  record pointer-button {
+    code: u16,
+    pressed: bool,
+  }
+
+  /// Wheel motion in detents (REL_WHEEL, REL_HWHEEL); positive `dy` is away from the user.
+  record scroll {
+    dx: s32,
+    dy: s32,
+  }
+
+  variant event-kind {
+    key(key-event),
+    pointer-move(pointer-move),
+    pointer-button(pointer-button),
+    scroll(scroll),
+    /// The host's queue overflowed and dropped this many events (it drops pointer moves first).
+    /// Release all keys and buttons you consider held.
+    dropped(u32),
+  }
+
+  record input-event {
+    /// When the host read the event, on `wasi:clocks/monotonic-clock`. One device report (SYN_REPORT)
+    /// yields events with the same time.
+    time: mark,
+    kind: event-kind,
+  }
+
+  /// Starts receiving events from all keyboards and mice, oldest first. Events from before the call are not
+  /// delivered. Fails with `busy` if already called, `denied` without the `input` capability.
+  open: func() -> result<stream<input-event>, error-code>;
+}

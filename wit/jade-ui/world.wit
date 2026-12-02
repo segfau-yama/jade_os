@@ -1,0 +1,8 @@
+package jade:ui@0.1.0;
+
+/// A UI app: draws on the screen, reads input, and is started like any command.
+world ui-app {
+  import display;
+  import input;
+  export wasi:cli/run@0.3.2;
+}

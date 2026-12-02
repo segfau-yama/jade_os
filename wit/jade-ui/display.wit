@@ -1,0 +1,56 @@
+package jade:ui@0.1.0;
+
+/// The screen, as CPU pixels. The guest renders into its own memory and sends the changed
+/// rectangles; the host copies them into the scanout buffer.
+interface display {
+  use types.{error-code};
+  use wasi:clocks/monotonic-clock@0.3.2.{mark};
+
+  /// Byte order in memory (little-endian u32 0x00RRGGBB): B, G, R, unused.
+  enum pixel-format {
+    xrgb8888,
+  }
+
+  record size {
+    width: u32,
+    height: u32,
+  }
+
+  /// A rectangle in pixels; the origin is the top-left corner of the screen.
+  record rect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+  }
+
+  /// New pixels for `rect`: `width * height * 4` bytes, rows top to bottom, no padding between rows.
+  record update {
+    rect: rect,
+    pixels: list<u8>,
+  }
+
+  /// A moment at which a new frame may be drawn.
+  record frame-event {
+    /// Counts up by one per tick the host produced; a gap means ticks were skipped.
+    sequence: u64,
+    /// When the tick was produced, on `wasi:clocks/monotonic-clock`.
+    time: mark,
+  }
+
+  resource surface {
+    /// Takes the screen. Fails with `busy` if it is already taken, `denied` without the `display` capability.
+    open: static func() -> result<surface, error-code>;
+
+    size: func() -> size;
+    format: func() -> pixel-format;
+
+    /// Copies every update to the screen, in order. Returns once the host has copied them all.
+    /// Fails with `invalid-argument` (nothing is drawn) if a rect leaves the screen or `pixels` has the wrong length.
+    present: async func(updates: list<update>) -> result<_, error-code>;
+
+    /// Paces drawing (about 60 per second on the host's clock). The host never queues ticks: a slow guest
+    /// reads the most recent one. May be called once per surface.
+    on-frame: func() -> stream<frame-event>;
+  }
+}

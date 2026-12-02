@@ -1,0 +1,29 @@
+// Subset of wasi:clocks@0.3.2 (wasip3 0.10.0+wasi-0.3.2, wit/deps/clocks.wit): `monotonic-clock` only.
+// Present so that `wasm-tools component wit` can resolve `use wasi:clocks/monotonic-clock` offline.
+package wasi:clocks@0.3.2;
+
+@since(version = 0.3.0)
+interface types {
+  @since(version = 0.3.0)
+  type duration = u64;
+}
+
+@since(version = 0.3.0)
+interface monotonic-clock {
+  use types.{duration};
+
+  @since(version = 0.3.0)
+  type mark = u64;
+
+  @since(version = 0.3.0)
+  now: func() -> mark;
+
+  @since(version = 0.3.0)
+  get-resolution: func() -> duration;
+
+  @since(version = 0.3.0)
+  wait-until: async func(when: mark);
+
+  @since(version = 0.3.0)
+  wait-for: async func(how-long: duration);
+}

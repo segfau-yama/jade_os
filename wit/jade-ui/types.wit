@@ -1,0 +1,18 @@
+package jade:ui@0.1.0;
+
+/// Types shared by `display` and `input`.
+interface types {
+  /// Why a call failed.
+  enum error-code {
+    /// The app was not granted this capability in /app.caps.
+    denied,
+    /// The device is already owned (one app, one screen, one input stream).
+    busy,
+    /// No such device (no display, no input device).
+    unavailable,
+    /// An argument was outside the allowed range.
+    invalid-argument,
+    /// The device failed.
+    io,
+  }
+}

@@ -103,3 +103,10 @@
 - 次の関門: 今の PVH 直接起動にはブートフレームバッファがなく、Asterinas の simpledrm が登録されない。UEFI 起動か virtio-gpu の 2D 表示が必要。
 - 解決（2026-12-02）: `BOOT=uefi`（OVMF、bzImage の EFI handover、GRUB なし）で GOP のフレームバッファが simpledrm に渡り、KMS（dumb buffer と SETCRTC）で CPU 描画した画面をスクリーンショットで確認した。カーネルの変更は不要。詳細は `docs/UEFI_FB.md`。
 - 入力: `docs/INPUT.md`（PS/2 でキーとマウスの相対移動が届く。USB と絶対座標は未対応）。
+
+## ADR-017 UI の ABI は jade:ui（ピクセル転送型）を提案（2026-12-02、提案・未実装）
+- 提案: ゲストが CPU で描画し、変更した矩形（damage）ごとに `list<u8>` でホスト（jade-runtime）に渡す。ホストは KMS の dumb buffer にコピーするだけにする。入力は p3 の `stream<input-event>`。WIT は `wit/jade-ui/`（`jade:ui@0.1.0`）、設計は `docs/UI_ABI.md`。
+- 理由: 共有メモリが使えず、リニアメモリからホストへのコピーは最低 1 回要る。damage で実効コピー量を減らせる。ホストが小さく保て、UI ライブラリ（BUI など GPL のもの）をゲストの wasm 側に閉じ込められる。権限は `display` と `input` の 2 つ。
+- 不採用: wasi-gfx は、frame-buffer が全フレームのコピーのみで、ポインタにボタンとホイールがなく、仕様が `wasi-gfx` 組織に移って動いている。描画コマンド型は、GPU の経路が決まった後に別インターフェースとして足せる。
+- 未確認: TCG でのコピー時間（ネイティブの memcpy は 4MB で 0.30 ms と実測）、DIRTYFB/SETCRTC の要否、wasmtime 51 の p3 での `bindgen!` と 1 コピー化、evdev の専用スレッド方式。
+- 状態: WIT は `wasm-tools component wit` と `wasm-tools validate --features all` を通った。ホストの実装とゲストは未着手。
