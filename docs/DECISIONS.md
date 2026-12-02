@@ -56,7 +56,7 @@
 ## ADR-011 ゲスト権限の絞り込みとサーバ制限（2026-12-01）
 - 権限は種別とアプリごとの `/app.caps`（`/app.wasm` と同じ場所、1 行 1 権限、現状 `net` のみ）で決める。`image/build.sh` が APP から生成し（tcp-echo のみ `net`、他は作らない。古いファイルは削除）、jade-runtime が起動時に読む。PID1 には環境変数を渡せず、アプリごとの設定を image に同梱できるため、環境変数・実行時フラグより単純。
 - 常時: stdio と args のみ。service（web-api）は HTTP をホストが処理するためゲストにソケット権限を付けない。command は `net` がある場合のみ `inherit_network` + `allow_tcp`。`socket_addr_check` で TCP の bind/listen は 10.0.2.15 のみ、accept は許可、outbound connect は拒否。UDP と名前解決は無効のまま。
-- サーバ制限（`server.rs`）: 同時接続 64（Semaphore）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（Content-Length と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
+- サーバ制限（`server.rs`）: 同時接続 64（処理中の接続数で制限）、ヘッダ受信 10 秒（hyper `header_read_timeout` + `TokioTimer`）、リクエストボディ 1 MiB（hyper の `size_hint`（Content-Length）と `Limited` で検査、超過は 413）。ゲスト web-api の `/echo` も 1 MiB で打ち切る。
 - `accept` の一時的エラーはログして 100 ms 待って再試行する（PID1 が終了すると kernel panic のため）。ゲストの Err・転送失敗は stderr にログして 500 を返す。
 
 ## ADR-012 自作カーネルをやめ、Asterinas を最小化する（2026-12-01）
@@ -74,11 +74,11 @@
 
 ## ADR-014 jade-runtime は Cranelift を外し、事前コンパイル済み .cwasm を読む（2026-12-01）
 - 決定: 採用。jade-runtime は wasmtime の features を `runtime` + `component-model-async` のみにし（`cranelift` を除去、`cargo tree -p jade-runtime` に cranelift-codegen/wasmtime-internal-cranelift なし）、`Component::deserialize`（unsafe）で `/app.cwasm` を読む。コンパイルはホスト側の `runtime/jade-precompile`（`Engine::precompile_component`）が行い、`image/build.sh` が APP ごとに `build/app.cwasm` を作る。旧 JIT 経路は残さない（cargo feature `jit` も作らない。必要なら git 履歴から戻す）。
-- 設定の共有: `runtime/jade-engine` が `Config`（`component_model_async` と明示ターゲット）を 1 か所で定義し、両者が使う。
+- 設定の共有: `runtime/jade-engine` が `Config`（`component_model_async` と明示ターゲット）と `Engine` の生成を 1 か所で定義し、両者が使う。
 - ターゲット: `native`（x86_64-unknown-linux-musl、既定）と `pulley`（pulley64 インタプリタ）。runtime は cargo feature `pulley`、イメージは `CWASM_TARGET=pulley`（`image/build.sh` が両方を揃える）。どちらも hello / tcp-echo / web-api が PASS。
 - native は必ず明示ターゲットでコンパイルする。省略するとビルドホストの CPU 機能（実測: has_avx_vnni）が埋め込まれ、QEMU ゲストで「compilation setting ... not available on the host」で起動に失敗した。明示ターゲットは基準 x86_64 のコードになり、どの CPU でも読める。
 - 効果（計測は docs ではなく報告に記載、TCG）: jade-runtime 15.4→5.65 MB（strip 済み。pulley 5.76 MB）、initramfs 約 5.2→約 2.1 MB、`make test` 完了まで約 26〜44→約 10〜13 秒（JIT コンパイル分が消える）。.cwasm は native 178〜345 KB、pulley 223〜312 KB。web-api の応答は QEMU/curl 起動が支配的で差が出ない（200 リクエスト 17〜18 秒、全て 200）。
-- 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（ELF でなければ明示エラー）。
+- 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（`Engine::detect_precompiled` でコンポーネントと判定できなければ明示エラー）。
 - 未確認: 実行時の性能（CPU バウンドのアプリでの native と Pulley の差。Pulley は数倍遅い見込みだが未計測）。
 
 ## ADR-015 jade-runtime を型ごとのモジュールに分ける（2026-12-02）
@@ -87,3 +87,7 @@
 - `main.rs` は引数の解釈、上記の呼び出し、エラーログ、PID 1 の待機のみ。
 - 処理順の差: Linker の構築（`Executor::new`）が deserialize より前になった（旧: deserialize の後）。`ValidComponent` が Engine を要求するため。
 - 制約: `ValidCwasm` は ELF 判定のみで信頼性は保証しない。`ValidComponent` が渡された `Executor` の Engine で作られたかは型では保証せず、実行時に Wasmtime が検出する。
+- テスト: 単体テストは `runtime/jade-runtime/tests/` の統合テストにまとめる（`src/lib.rs` + 薄い `src/main.rs`）。テストのために `executor` / `permission` / `valid_component` / `valid_cwasm` を `pub` にし、`Permission::parse` と `Permission::allows_socket`（種別を含む純粋な判定）を公開した。コンポーネントは dev-dependency の wasmtime（cranelift + pulley + wat）で Pulley 向けにその場でコンパイルするため、ホストに追加ツールは要らない。
+- 373f92f（`component.rs` / `guest.rs` 分割）との統合: 設計は本 ADR の型分割に統一した。
+  - 採用: `jade_engine::engine`（`Config` ではなく `Engine` を共有）、`Engine::detect_precompiled` による .cwasm 判定（自前の ELF 判定を廃止。ELF だが Wasmtime 製でないファイルも弾ける）、hyper `size_hint` による Content-Length 検査、`Semaphore` を `FuturesUnordered::len()` に置換（tokio `sync` を除去）、直後に上書きされる `inherit_network()` の削除、`jade-engine` の `component-model-async` 明記、`Target` の不要な derive と `from_pulley_feature` の削除。
+  - 捨てた: `component.rs`（`load` が読み込み・deserialize・検証を 1 関数に束ねる）と `guest.rs`（`State::new(kind, app_path)` が権限判定とファイル読みを抱える）。`ValidCwasm` → `ValidComponent`（検証を通らないと実行できない型）と `Permission`（権限の読み取りと判定を分離）が同じ責務をより細かく表すため。`INTERFACE_IP` は `Permission::GUEST_BIND_IP` として既にある。型設計に欠けている点はなかった。

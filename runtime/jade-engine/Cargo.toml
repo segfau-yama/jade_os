@@ -4,5 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-# Features are chosen by the user crates: jade-runtime has no compiler, jade-precompile has Cranelift.
-wasmtime = { version = "=51.0.0", default-features = false }
+# Only what `engine` itself needs; the user crates add the rest: jade-runtime has no compiler,
+# jade-precompile has Cranelift.
+wasmtime = { version = "=51.0.0", default-features = false, features = ["component-model-async"] }

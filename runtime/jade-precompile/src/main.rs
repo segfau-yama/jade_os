@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 use jade_engine::Target;
-use wasmtime::{format_err, Engine, Result};
+use wasmtime::{format_err, Result};
 
 fn run(args: &[String]) -> Result<()> {
     let [target, input, output] = args else {
@@ -18,7 +18,7 @@ fn run(args: &[String]) -> Result<()> {
         "pulley" => Target::Pulley,
         other => return Err(format_err!("unknown target `{other}` (native or pulley)")),
     };
-    let engine = Engine::new(&jade_engine::config(target)?)?;
+    let engine = jade_engine::engine(target)?;
     let wasm = std::fs::read(input).map_err(|e| format_err!("cannot read `{input}`: {e}"))?;
     let cwasm = engine.precompile_component(&wasm)?;
     std::fs::write(output, cwasm).map_err(|e| format_err!("cannot write `{output}`: {e}"))

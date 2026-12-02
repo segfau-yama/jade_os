@@ -2,19 +2,17 @@
 
 use std::future::Future;
 use std::io::Write;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::StatusCode;
 use hyper_util::rt::TokioTimer;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use wasmtime::component::Accessor;
 use wasmtime::{format_err, Result, Store};
 use wasmtime_wasi_http::io::TokioIo;
@@ -73,23 +71,20 @@ pub async fn serve(store: &mut Store<State>, service: Service, addr: &str) -> Re
         .map_err(|e| format_err!("cannot listen on {addr}: {e}"))?;
     store
         .run_concurrent(async |accessor| -> Result<()> {
-            let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
             let mut connections = FuturesUnordered::new();
             loop {
                 tokio::select! {
-                    (slot, accepted) = async {
-                        let slot = slots.clone().acquire_owned().await;
-                        (slot, listener.accept().await)
-                    } => match (slot, accepted) {
-                        (Ok(slot), Ok((stream, _))) => {
-                            connections.push(serve_connection(accessor, &service, stream, slot));
+                    accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
+                        match accepted {
+                            Ok((stream, _)) => {
+                                connections.push(serve_connection(accessor, &service, stream));
+                            }
+                            Err(e) => {
+                                log(format_args!("accept: {e}"));
+                                tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                            }
                         }
-                        (_, Err(e)) => {
-                            log(format_args!("accept: {e}"));
-                            tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
-                        }
-                        (Err(e), _) => return Err(format_err!("connection limit: {e}")),
-                    },
+                    }
                     Some(()) = connections.next() => {}
                 }
             }
@@ -97,12 +92,7 @@ pub async fn serve(store: &mut Store<State>, service: Service, addr: &str) -> Re
         .await?
 }
 
-async fn serve_connection(
-    accessor: &Accessor<State>,
-    service: &Service,
-    stream: TcpStream,
-    _slot: OwnedSemaphorePermit,
-) {
+async fn serve_connection(accessor: &Accessor<State>, service: &Service, stream: TcpStream) {
     // Runs the guest's `handle` for one request; the response body keeps streaming afterwards.
     let handler = service_fn(|request: hyper::Request<Incoming>| async move {
         Ok::<_, std::convert::Infallible>(handle_request(accessor, service, request).await)
@@ -123,11 +113,8 @@ async fn handle_request(
     service: &Service,
     request: hyper::Request<Incoming>,
 ) -> hyper::Response<ResponseBody> {
-    let declared_length = request
-        .headers()
-        .get(hyper::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    if declared_length.is_some_and(|n| n > MAX_BODY_BYTES) {
+    // The lower bound is the declared Content-Length, or 0 for a chunked body.
+    if request.body().size_hint().lower() > MAX_BODY_BYTES {
         return error_response(StatusCode::PAYLOAD_TOO_LARGE);
     }
     // Also bounds chunked bodies that declare no length.

@@ -6,22 +6,22 @@ use wasmtime::{format_err, Engine, Result};
 use crate::valid_cwasm::ValidCwasm;
 
 /// What a component exports: a command (`wasi:cli/run`) or an HTTP service (`wasi:http/handler`).
-#[derive(Clone, Copy)]
-pub(crate) enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
     Command,
     Service,
 }
 
 /// A component that only imports `wasi:*@0.3.x` and exports a command or service. The fields are
 /// private and `deserialize` is the only constructor, so nothing runs without this check.
-pub(crate) struct ValidComponent {
+pub struct ValidComponent {
     component: Component,
     kind: Kind,
 }
 
 impl ValidComponent {
     /// Deserializes `cwasm` for `engine` and checks that it is a WASI 0.3 command or service.
-    pub(crate) fn deserialize(engine: &Engine, cwasm: ValidCwasm) -> Result<Self> {
+    pub fn deserialize(engine: &Engine, cwasm: ValidCwasm) -> Result<Self> {
         // SAFETY: `Component::deserialize` trusts its input to be output of `Engine::precompile_component`;
         // arbitrary bytes can execute arbitrary code. The file is the app baked into the initramfs by
         // image/build.sh (or a path the operator passes), never network input. Wasmtime still rejects
@@ -31,7 +31,7 @@ impl ValidComponent {
         Ok(Self { component, kind })
     }
 
-    pub(crate) fn kind(&self) -> Kind {
+    pub fn kind(&self) -> Kind {
         self.kind
     }
 
@@ -68,22 +68,8 @@ fn check_p3(component: &Component, engine: &Engine) -> Result<Kind> {
 }
 
 /// True for `iface@0.3.N` (N numeric); pre-release suffixes such as `-rc-...` are rejected.
-fn is_wasi_03(name: &str) -> bool {
+pub fn is_wasi_03(name: &str) -> bool {
     name.split_once('@')
         .and_then(|(_, version)| version.strip_prefix("0.3."))
         .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_only_release_0_3() {
-        assert!(is_wasi_03("wasi:cli/run@0.3.2"));
-        assert!(!is_wasi_03("wasi:cli/run@0.3.0-rc-2026-03-15"));
-        assert!(!is_wasi_03("wasi:io/poll@0.2.9"));
-        assert!(!is_wasi_03("wasi:cli/run"));
-        assert!(!is_wasi_03("wasi:cli/run@0.3."));
-    }
 }

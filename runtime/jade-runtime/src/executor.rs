@@ -39,22 +39,26 @@ impl WasiView for State {
 }
 
 /// Wasmtime engine plus a linker with the WASI p3 and HTTP p3 interfaces.
-pub(crate) struct Executor {
+pub struct Executor {
     engine: Engine,
     linker: Linker<State>,
 }
 
 impl Executor {
     /// App started when no path is given (jade_os boots jade-runtime without arguments).
-    pub(crate) const DEFAULT_APP: &str = "/app.cwasm";
+    pub const DEFAULT_APP: &str = "/app.cwasm";
 
     /// Address of a `wasi:http/service` app. Asterinas cannot bind 0.0.0.0, so this is the fixed
     /// address of its virtio-net interface. Override with `JADE_HTTP_ADDR` (e.g. on a dev host).
     const DEFAULT_HTTP_ADDR: &str = "10.0.2.15:80";
 
-    pub(crate) fn new() -> Result<Self> {
-        let target = jade_engine::Target::from_pulley_feature(cfg!(feature = "pulley"));
-        let engine = Engine::new(&jade_engine::config(target)?)?;
+    pub fn new() -> Result<Self> {
+        let target = if cfg!(feature = "pulley") {
+            jade_engine::Target::Pulley
+        } else {
+            jade_engine::Target::Native
+        };
+        let engine = jade_engine::engine(target)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
         wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
@@ -63,16 +67,12 @@ impl Executor {
 
     /// The engine components must be deserialized with before being passed to `run`: a component
     /// from another engine is rejected by Wasmtime at run time, not by the type system.
-    pub(crate) fn engine(&self) -> &Engine {
+    pub fn engine(&self) -> &Engine {
         &self.engine
     }
 
     /// Runs a command to completion, or serves a service over HTTP (does not return normally).
-    pub(crate) async fn run(
-        &self,
-        component: &ValidComponent,
-        permission: &Permission,
-    ) -> Result<()> {
+    pub async fn run(&self, component: &ValidComponent, permission: &Permission) -> Result<()> {
         let state = State {
             ctx: permission.to_wasi_ctx(component.kind()),
             http: WasiHttpCtx::new(),
