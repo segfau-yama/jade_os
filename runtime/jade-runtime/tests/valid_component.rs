@@ -1,7 +1,8 @@
 //! Compiles tiny components for Pulley (runs on any host) and checks the WASI 0.3 rules.
 
 use jade_engine::Target;
-use jade_runtime::valid_component::{is_wasi_03, Kind, ValidComponent};
+use jade_runtime::executor::Executor;
+use jade_runtime::valid_component::{Kind, ValidComponent};
 use jade_runtime::valid_cwasm::ValidCwasm;
 
 mod common;
@@ -25,23 +26,47 @@ fn component_wat(imports: &[&str], export: Option<&str>) -> String {
     )
 }
 
-fn load(imports: &[&str], export: Option<&str>) -> Result<ValidComponent, String> {
+fn compile(imports: &[&str], export: Option<&str>) -> TempFile {
     let engine = jade_engine::engine(Target::Pulley).unwrap();
     let cwasm = engine
         .precompile_component(component_wat(imports, export).as_bytes())
         .unwrap();
-    let file = TempFile::with_contents("component.cwasm", &cwasm);
+    TempFile::with_contents("component.cwasm", &cwasm)
+}
+
+fn load(imports: &[&str], export: Option<&str>) -> Result<ValidComponent, String> {
+    let file = compile(imports, export);
     let cwasm = ValidCwasm::read(file.path()).unwrap();
-    ValidComponent::deserialize(&engine, cwasm).map_err(|e| e.to_string())
+    Executor::with_target(Target::Pulley)
+        .unwrap()
+        .load(cwasm)
+        .map_err(|e| e.to_string())
 }
 
 #[test]
-fn accepts_only_release_0_3() {
-    assert!(is_wasi_03("wasi:cli/run@0.3.2"));
-    assert!(!is_wasi_03("wasi:cli/run@0.3.0-rc-2026-03-15"));
-    assert!(!is_wasi_03("wasi:io/poll@0.2.9"));
-    assert!(!is_wasi_03("wasi:cli/run"));
-    assert!(!is_wasi_03("wasi:cli/run@0.3."));
+fn release_0_3_imports_are_accepted() {
+    let imports = ["wasi:cli/stdout@0.3.2", "wasi:cli/stdin@0.3.10"];
+    assert!(load(&imports, Some("wasi:cli/run@0.3.2")).is_ok());
+}
+
+#[test]
+fn pre_release_import_is_rejected() {
+    let error = load(
+        &["wasi:cli/stdout@0.3.0-rc-2026-03-15"],
+        Some("wasi:cli/run@0.3.0"),
+    )
+    .err()
+    .expect("must fail");
+    assert!(
+        error.contains("unsupported import `wasi:cli/stdout@0.3.0-rc-2026-03-15`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn unversioned_export_is_rejected() {
+    let error = load(&[], Some("wasi:cli/run")).err().expect("must fail");
+    assert!(error.contains("no `wasi:cli/run@0.3.x`"), "{error}");
 }
 
 #[test]
@@ -88,12 +113,8 @@ fn pre_release_export_is_rejected() {
 
 #[test]
 fn cwasm_from_another_target_is_rejected() {
-    let pulley = jade_engine::engine(Target::Pulley).unwrap();
-    let cwasm = pulley
-        .precompile_component(component_wat(&[], Some("wasi:cli/run@0.3.0")).as_bytes())
-        .unwrap();
-    let file = TempFile::with_contents("other-target.cwasm", &cwasm);
-    let native = jade_engine::engine(Target::Native).unwrap();
+    let file = compile(&[], Some("wasi:cli/run@0.3.0"));
     let cwasm = ValidCwasm::read(file.path()).unwrap();
-    assert!(ValidComponent::deserialize(&native, cwasm).is_err());
+    let native = Executor::with_target(Target::Native).unwrap();
+    assert!(native.load(cwasm).is_err());
 }

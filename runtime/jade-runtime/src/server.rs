@@ -23,7 +23,7 @@ use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks, WasiHtt
 use crate::executor::State;
 
 /// Outgoing HTTP requests are not supported (no TLS stack); only the inbound service is.
-pub struct NoOutgoingRequests;
+pub(crate) struct NoOutgoingRequests;
 
 impl WasiHttpHooks for NoOutgoingRequests {
     fn send_request(
@@ -65,7 +65,7 @@ fn log(message: std::fmt::Arguments) {
 
 /// Accepts connections on `addr` forever, serving them concurrently inside one store.
 /// An `accept` failure is logged and retried: as PID 1 this function must not return.
-pub async fn serve(store: &mut Store<State>, service: Service, addr: &str) -> Result<()> {
+pub(crate) async fn serve(store: &mut Store<State>, service: Service, addr: &str) -> Result<()> {
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|e| format_err!("cannot listen on {addr}: {e}"))?;

@@ -11,16 +11,22 @@ const OTHER_IP: IpAddr = IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0));
 const BIND_IP: IpAddr = Permission::GUEST_BIND_IP;
 const NET: &str = "net\n";
 
+/// Permission loaded from a capabilities file with `contents`.
+fn caps(contents: &str) -> Permission {
+    let file = TempFile::with_contents("perm.caps", contents.as_bytes());
+    Permission::load(&file.path().replace(".caps", ".cwasm"))
+}
+
 fn can_bind(permission: Permission, kind: Kind) -> bool {
     permission.allows_socket(kind, BIND_IP, SocketAddrUse::TcpBind)
 }
 
 #[test]
 fn net_only_when_caps_say_so() {
-    assert!(can_bind(Permission::parse(NET), Kind::Command));
-    assert!(can_bind(Permission::parse("foo\n  net  \n"), Kind::Command));
-    assert!(!can_bind(Permission::parse(""), Kind::Command));
-    assert!(!can_bind(Permission::parse("network\n"), Kind::Command));
+    assert!(can_bind(caps(NET), Kind::Command));
+    assert!(can_bind(caps("foo\n  net  \n"), Kind::Command));
+    assert!(!can_bind(caps(""), Kind::Command));
+    assert!(!can_bind(caps("network\n"), Kind::Command));
 }
 
 #[test]
@@ -38,7 +44,7 @@ fn caps_file_sits_next_to_the_app() {
 
 #[test]
 fn bind_and_listen_only_on_guest_ip() {
-    let permission = Permission::parse(NET);
+    let permission = caps(NET);
     for use_ in [SocketAddrUse::TcpBind, SocketAddrUse::TcpListen] {
         assert!(permission.allows_socket(Kind::Command, BIND_IP, use_));
         assert!(!permission.allows_socket(Kind::Command, OTHER_IP, use_));
@@ -47,7 +53,7 @@ fn bind_and_listen_only_on_guest_ip() {
 
 #[test]
 fn accept_allowed_connect_and_udp_denied() {
-    let permission = Permission::parse(NET);
+    let permission = caps(NET);
     assert!(permission.allows_socket(Kind::Command, OTHER_IP, SocketAddrUse::TcpAccept));
     for use_ in [
         SocketAddrUse::TcpConnect,
@@ -61,7 +67,7 @@ fn accept_allowed_connect_and_udp_denied() {
 
 #[test]
 fn service_never_gets_sockets_even_with_net() {
-    let permission = Permission::parse(NET);
+    let permission = caps(NET);
     for use_ in [
         SocketAddrUse::TcpBind,
         SocketAddrUse::TcpListen,

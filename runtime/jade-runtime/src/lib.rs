@@ -5,7 +5,7 @@
 //! declares the modules; the logic lives in the files.
 
 pub mod executor;
-pub mod launcher;
+mod launcher;
 pub mod permission;
 mod server;
 pub mod valid_component;

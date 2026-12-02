@@ -29,7 +29,7 @@ impl Permission {
     }
 
     /// Parses capabilities text: one capability per line, currently only `net`.
-    pub fn parse(caps: &str) -> Self {
+    fn parse(caps: &str) -> Self {
         Self {
             net: caps.lines().any(|line| line.trim() == "net"),
         }
@@ -41,7 +41,8 @@ impl Permission {
         matches!(kind, Kind::Command) && self.net
     }
 
-    /// Whether the guest may use a socket address: bind/listen only on `GUEST_BIND_IP`, accept
+    /// Public so tests can check the socket rules (e.g. a service never gets sockets) without
+    /// running a guest. Whether the guest may use a socket address: bind/listen only on `GUEST_BIND_IP`, accept
     /// anything, everything else (outbound connect, UDP) denied. Nothing at all unless
     /// the guest `may_listen`.
     pub fn allows_socket(&self, kind: Kind, ip: IpAddr, use_: SocketAddrUse) -> bool {

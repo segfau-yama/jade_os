@@ -1,5 +1,6 @@
 //! Runs a validated component with the permissions it was granted.
 
+use jade_engine::Target;
 use wasmtime::component::{Linker, ResourceTable};
 use wasmtime::{format_err, Engine, Result, Store};
 use wasmtime_wasi::p3::bindings::Command;
@@ -10,6 +11,7 @@ use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use crate::permission::Permission;
 use crate::server;
 use crate::valid_component::{Kind, ValidComponent};
+use crate::valid_cwasm::ValidCwasm;
 
 /// Per-guest store data: WASI context, HTTP context and resource table.
 pub(crate) struct State {
@@ -53,11 +55,15 @@ impl Executor {
     const DEFAULT_HTTP_ADDR: &str = "10.0.2.15:80";
 
     pub fn new() -> Result<Self> {
-        let target = if cfg!(feature = "pulley") {
-            jade_engine::Target::Pulley
+        Self::with_target(if cfg!(feature = "pulley") {
+            Target::Pulley
         } else {
-            jade_engine::Target::Native
-        };
+            Target::Native
+        })
+    }
+
+    /// Like `new` for an explicit target. Public so tests can load Pulley components on any host.
+    pub fn with_target(target: Target) -> Result<Self> {
         let engine = jade_engine::engine(target)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
@@ -65,10 +71,10 @@ impl Executor {
         Ok(Self { engine, linker })
     }
 
-    /// The engine components must be deserialized with before being passed to `run`: a component
-    /// from another engine is rejected by Wasmtime at run time, not by the type system.
-    pub fn engine(&self) -> &Engine {
-        &self.engine
+    /// Deserializes `cwasm` with this executor's engine and checks that it is a WASI 0.3
+    /// command or service.
+    pub fn load(&self, cwasm: ValidCwasm) -> Result<ValidComponent> {
+        ValidComponent::deserialize(&self.engine, cwasm)
     }
 
     /// Runs a command to completion, or serves a service over HTTP (does not return normally).
