@@ -99,7 +99,7 @@
 ## ADR-016 UI は CPU 描画を先に行い、GPU と DRM 基盤は保留する（2026-12-02）
 - 決定: UI は CPU 描画とフレームバッファ出力で先に作る。GPU アクセラレーションは後回しにし、G2.1 以降（汎用 DRM 基盤）と GPU ドライバの移植は保留する。カーネルは Rust 製（Asterinas）を優先する（ユーザーの決定）。
 - 理由: CPU 描画なら GPU ドライバも DRM も不要で、QEMU と実機（UEFI が初期化した画面）の両方で早く動かせる。GPU の経路は、NVIDIA open modules + NVRM（Haiku の先例）を選ぶと DRM 基盤が要らない可能性があり、先に DRM 基盤を作ると無駄になる恐れがある。
-- 候補の UI ライブラリ: BUI（C11、CPU のソフトウェアラスタライザが既定、`BuiRaster` でピクセル配列に出力可能、wasm は wasip1 のみ）。ライセンスは GPL-3.0-or-later で、採用は未決定。
+- 候補の UI ライブラリ: BUI（C11、CPU のソフトウェアラスタライザが既定、`BuiRaster` でピクセル配列に出力可能、wasm は wasip1 のみ）。ライセンスは GPL-3.0-or-later。採用は ADR-018 で決定。ピクセル形式は既定で不透明の 0x00RRGGBB（alpha 0）で、premultiplied 0xAARRGGBB になるのは `BUI_raster_set_alpha(r, 1)` のときだけ（一次資料で確認、訂正）。
 - 次の関門: 今の PVH 直接起動にはブートフレームバッファがなく、Asterinas の simpledrm が登録されない。UEFI 起動か virtio-gpu の 2D 表示が必要。
 - 解決（2026-12-02）: `BOOT=uefi`（OVMF、bzImage の EFI handover、GRUB なし）で GOP のフレームバッファが simpledrm に渡り、KMS（dumb buffer と SETCRTC）で CPU 描画した画面をスクリーンショットで確認した。カーネルの変更は不要。詳細は `docs/UEFI_FB.md`。
 - 入力: `docs/INPUT.md`（PS/2 でキーとマウスの相対移動が届く。USB と絶対座標は未対応）。
@@ -110,3 +110,12 @@
 - 不採用: wasi-gfx は、frame-buffer が全フレームのコピーのみで、ポインタにボタンとホイールがなく、仕様が `wasi-gfx` 組織に移って動いている。描画コマンド型は、GPU の経路が決まった後に別インターフェースとして足せる。
 - 未確認: TCG でのコピー時間（ネイティブの memcpy は 4MB で 0.30 ms と実測）、DIRTYFB/SETCRTC の要否、wasmtime 51 の p3 での `bindgen!` と 1 コピー化、evdev の専用スレッド方式。
 - 状態: WIT は `wasm-tools component wit` と `wasm-tools validate --features all` を通った。ホストの実装とゲストは未着手。
+
+## ADR-018 UI は BUI を採用し、全アプリを BUI のコンポーネントとして自作する（2026-12-02）
+- 決定（ユーザー）: UI ライブラリは BUI を採用する。各アプリは、すべて BUI を使った WASI 0.3 のコンポーネントとして自作する。フォントは当面 BUI 同梱の Inter（欧文）で、日本語は後回し。ポインタ位置の累積（ホストかアプリか）は保留で、ホストが累積する案を推奨している（`docs/UI_ABI.md`）。
+- 事実（一次資料、BUI の commit 0e05f386 の clone で確認）: `LICENSE` は GPL-3.0 の本文そのもので、リンク例外はない。BUI 全体は GPL-3.0-or-later、Blender 由来部分は GPL-2.0-or-later（THIRD_PARTY_NOTICES.md）。ファイルの SPDX は GPL-2.0-or-later が 435、BSD-3 が 91、Apache-2.0 が 37 など。同梱の第三者コード: Inter（SIL OFL 1.1）、FreeType（FTL）、stb_truetype、Wuffs、libjpeg-turbo、libwebp。
+- 影響（推測、法的助言ではない）: BUI を静的に含むアプリ（wasm コンポーネント）は、GPL の条件（対応ソースの提供）を受ける可能性が高い。`apps/` 以下のライセンスを MIT から分ける必要がある。MIT のホスト（jade-runtime）と GPL のゲストを別 wasm として同じプロセス内で動かす場合の扱いは、法的に未決着の論点で、「GPL をゲストに閉じ込める」のは論点を弱めるだけで消さない。
+- 最大の技術リスク: BUI の wasm 対応は wasip1（wasi-libc）のみで、我々のランタイムは p3 以外の `wasi:*` の import を拒否する。p1 から p3 へのアダプタは見つからず、p1 の core module をそのままコンポーネント化すると p2 の import が残って拒否される。候補は、(a) wasi-sdk 34 の wasip3 ターゲット（wasi-libc の p3 対応度は未確認）、(c) wasm32-unknown-unknown と自前の最小 libc シム（FreeType、printf、qsort、stdio の shim が大きい）。描画と入力だけの専用ビルドの CMake オプションはなく、FreeType は外せない（`features.json` で image、video、shell、filebrowser、gpu は個別に切れる）。
+- 確認済み: ヘッドレスで描画できる（`BUI_raster_create`、`BK_context_new`、`BK_render`、ピクセルは `BUI_raster_pixels`）。入力は `BK_press`、`BK_motion`、`BK_key`、`BK_wheel` などで注入できる。
+- 日本語: 既定の埋め込みフォントは Inter のみで CJK 非対応。`BUI_text_add_font` で外部フォントを登録できるため、OFL の CJK フォントの埋め込みが必要になる。
+- 次: wasi-sdk 34 の wasip3 ターゲットで BUI のヘッドレス描画を wasm コンポーネント（p3 の import のみ）にできるかの検証（スパイク）。
