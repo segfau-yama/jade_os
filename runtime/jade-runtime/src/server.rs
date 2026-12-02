@@ -22,7 +22,7 @@ use wasmtime_wasi_http::p3::bindings::Service;
 use wasmtime_wasi_http::p3::Request;
 use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks, WasiHttpView};
 
-use crate::State;
+use crate::executor::State;
 
 /// Outgoing HTTP requests are not supported (no TLS stack); only the inbound service is.
 pub struct NoOutgoingRequests;

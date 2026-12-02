@@ -80,3 +80,10 @@
 - 効果（計測は docs ではなく報告に記載、TCG）: jade-runtime 15.4→5.65 MB（strip 済み。pulley 5.76 MB）、initramfs 約 5.2→約 2.1 MB、`make test` 完了まで約 26〜44→約 10〜13 秒（JIT コンパイル分が消える）。.cwasm は native 178〜345 KB、pulley 223〜312 KB。web-api の応答は QEMU/curl 起動が支配的で差が出ない（200 リクエスト 17〜18 秒、全て 200）。
 - 制約: .cwasm は同一 Wasmtime バージョン・同一 Config・同一ターゲットでのみ読める（不一致は deserialize が明示エラー）。`deserialize` は信頼できる入力専用（任意バイトはコード実行になる）。この image では initramfs に焼いた物だけを読む。実行時に未コンパイルの .wasm は読めない（ELF でなければ明示エラー）。
 - 未確認: 実行時の性能（CPU バウンドのアプリでの native と Pulley の差。Pulley は数倍遅い見込みだが未計測）。
+
+## ADR-015 jade-runtime を型ごとのモジュールに分ける（2026-12-02）
+- 決定: 挙動を変えず、`main.rs` の責務を型に分けた。定数は使う型の関連定数に置く（config.rs は作らない）。
+- `ValidCwasm`（読み込み + ELF 判定）→ `ValidComponent`（deserialize + p3 検証。フィールド非公開で、検証を通らないと実行できない）→ `Permission`（`/app.caps` の読み取りと `WasiCtx` 生成。ソケット規則は純粋関数でテスト可）→ `Executor`（Engine と Linker、Command 実行 / Service 配信）。
+- `main.rs` は引数の解釈、上記の呼び出し、エラーログ、PID 1 の待機のみ。
+- 処理順の差: Linker の構築（`Executor::new`）が deserialize より前になった（旧: deserialize の後）。`ValidComponent` が Engine を要求するため。
+- 制約: `ValidCwasm` は ELF 判定のみで信頼性は保証しない。`ValidComponent` が渡された `Executor` の Engine で作られたかは型では保証せず、実行時に Wasmtime が検出する。
