@@ -20,7 +20,8 @@ pvh | uefi) ;;
 esac
 
 # Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime), "drm" (image/drm-probe,
-# DRM uAPI baseline; G2), "fb" (image/fb-demo, draws a test pattern via KMS) or "mesa"
+# DRM uAPI baseline; G2), "fb" (image/fb-demo, draws a test pattern via KMS), "input" (image/input-probe,
+# prints /dev/input events) or "mesa"
 # (busybox + Mesa lavapipe rootfs, image/mesa; GPU investigation G1).
 default_timeout=300
 INIT=${INIT:-hello}
@@ -45,6 +46,11 @@ fb)
     init_bin=$root/image/fb-demo/target/x86_64-unknown-linux-musl/release/fb-demo
     default_expect='fb-demo: drawn'
     ;;
+input)
+    init_manifest=$root/image/input-probe/Cargo.toml
+    init_bin=$root/image/input-probe/target/x86_64-unknown-linux-musl/release/input-probe
+    default_expect='input-probe: done'
+    ;;
 mesa)
     init_manifest=
     init_bin=$root/build/mesa/rootfs
@@ -52,7 +58,7 @@ mesa)
     default_timeout=1800
     ;;
 *)
-    echo "error: INIT must be 'hello', 'runtime', 'drm', 'fb' or 'mesa' (got '$INIT')" >&2
+    echo "error: INIT must be 'hello', 'runtime', 'drm', 'fb', 'input' or 'mesa' (got '$INIT')" >&2
     exit 2
     ;;
 esac
@@ -111,14 +117,14 @@ fi
 qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -serial stdio -monitor none)
 if [ "$BOOT" = uefi ]; then
     # OVMF boots the EFI-handover bzImage; its GOP framebuffer comes from the std VGA (bochs) device.
-    # QMP (screendump) is a unix socket in the mounted build/ directory.
-    qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std
-        -qmp unix:/root/jade_os/build/qmp.sock,server=on,wait=off
-        -kernel /root/jade_os/build/kernel.bzimage)
+    qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std -kernel /root/jade_os/build/kernel.bzimage)
 else
     qemu_cmd+=(-kernel /root/jade_os/build/kernel.elf)
 fi
+# QMP (screendump, input-send-event) is a unix socket in the mounted build/ directory.
+# Input uses QEMU's default PS/2 keyboard and mouse (i8042); see docs/INPUT.md.
 qemu_cmd+=(
+    -qmp unix:/root/jade_os/build/qmp.sock,server=on,wait=off
     -initrd /root/jade_os/build/initramfs.cpio.gz
     -append "earlycon console=ttyS0 loglevel=${KERNEL_LOGLEVEL:-warn}"
     -netdev "user,id=net0,hostfwd=tcp:$fwd_addr:7000-:7,hostfwd=tcp:$fwd_addr:8080-:80"

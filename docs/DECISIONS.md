@@ -102,4 +102,4 @@
 - 候補の UI ライブラリ: BUI（C11、CPU のソフトウェアラスタライザが既定、`BuiRaster` でピクセル配列に出力可能、wasm は wasip1 のみ）。ライセンスは GPL-3.0-or-later で、採用は未決定。
 - 次の関門: 今の PVH 直接起動にはブートフレームバッファがなく、Asterinas の simpledrm が登録されない。UEFI 起動か virtio-gpu の 2D 表示が必要。
 - 解決（2026-12-02）: `BOOT=uefi`（OVMF、bzImage の EFI handover、GRUB なし）で GOP のフレームバッファが simpledrm に渡り、KMS（dumb buffer と SETCRTC）で CPU 描画した画面をスクリーンショットで確認した。カーネルの変更は不要。詳細は `docs/UEFI_FB.md`。
-- 未確認: Asterinas の入力デバイス（`/dev/input`）の動作。
+- 入力: `docs/INPUT.md`（PS/2 でキーとマウスの相対移動が届く。USB と絶対座標は未対応）。

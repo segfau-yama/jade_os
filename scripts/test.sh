@@ -5,6 +5,8 @@
 #   INIT=runtime APP=tcp-echo: 127.0.0.1:7000 echoes what it receives
 #   INIT=fb: serial "fb-demo: drawn", then a QEMU screenshot (build/screenshot.ppm/.png) with the test pattern
 #            (use BOOT=uefi: the PVH boot has no framebuffer)
+#   INIT=input: after "input-probe: ready", sends key 'a' and a relative mouse move + left click over QMP
+#               (scripts/input-send.py) and checks the evdev events on the serial console (docs/INPUT.md)
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
 # Env:   EXPECT, TIMEOUT (defaults: per-INIT string and timeout). Log: build/logs/.
@@ -43,12 +45,30 @@ check_fb() {
             "$root/build/screenshot.ppm"
 }
 
+# Sends the test input once the guest has opened the input devices, then succeeds when the expected
+# evdev events (codes from linux/input-event-codes.h: KEY_A=30, REL_X=0, REL_Y=1, BTN_LEFT=272) appear.
+input_sent=
+check_input() {
+    if [ -z "$input_sent" ]; then
+        grep -qF -- 'input-probe: ready' "$log" || return 1
+        "$root/scripts/input-send.py" "$root/build/qmp.sock" || return 1
+        input_sent=1
+    fi
+    local want
+    for want in 'dev=i8042_keyboard type=1 code=30 value=1' 'dev=i8042_keyboard type=1 code=30 value=0' \
+        'dev=i8042_mouse type=2 code=0 value=5' 'dev=i8042_mouse type=2 code=1 value=3' \
+        'dev=i8042_mouse type=1 code=272 value=1' 'dev=i8042_mouse type=1 code=272 value=0'; do
+        grep -qF -- "input-probe: event $want" "$log" || return 1
+    done
+}
+
 check_serial() { grep -qF -- "$expect" "$log"; }
 
 case "$INIT:$APP" in
 runtime:tcp-echo) check=check_tcp_echo what="TCP echo on 127.0.0.1:7000" ;;
 runtime:web-api) check=check_web_api what="web-api on 127.0.0.1:8080" ;;
 fb:*) check=check_fb what="screenshot of the fb-demo pattern" ;;
+input:*) check=check_input what="input events sent over QMP" ;;
 *) check=check_serial what="serial output: $expect" ;;
 esac
 
