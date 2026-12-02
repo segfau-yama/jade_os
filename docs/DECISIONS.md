@@ -95,3 +95,10 @@
   - 非公開にした: `ValidComponent::deserialize`（`pub(crate)`。入口は `Executor::load` のみで、別 Engine のコンポーネントを作れない）、`Executor::engine()`（削除）、`is_wasi_03`（`ValidComponent` の private 関連関数。`check_p3` は `deserialize` にインライン化）、`Permission::parse`（`load` の内部）、`launcher` モジュール（`jade_runtime::run` として再公開）、`server` の項目（`pub(crate)`）。
   - 公開のまま: `jade_runtime::run` と `Executor::DEFAULT_APP`（main.rs）、`Executor::{new, with_target, load, run}`（`with_target` はホストでも Pulley を読むためのテスト用。Engine は漏らさない）、`ValidCwasm::read`、`ValidComponent::kind` と `Kind`（`kind` の戻り値と `allows_socket` の引数）、`Permission::{load, GUEST_BIND_IP, allows_socket}`。`allows_socket` は「Service にソケットを与えない」などの規則をゲストを動かさず検証できる唯一の手段なので公開した。
   - テストの変更: `is_wasi_03` と `Permission::parse` の直接テストは、`Executor::load`（コンポーネントをその場でコンパイル）と `Permission::load`（一時ファイル）経由に置き換えた。Pulley でコンパイルしたコンポーネントを `Executor::with_target(Pulley)` で読み、`with_target(Native)` で拒否されることを確認する（ホストでは Native のコンパイルができないため）。
+
+## ADR-016 UI は CPU 描画を先に行い、GPU と DRM 基盤は保留する（2026-12-02）
+- 決定: UI は CPU 描画とフレームバッファ出力で先に作る。GPU アクセラレーションは後回しにし、G2.1 以降（汎用 DRM 基盤）と GPU ドライバの移植は保留する。カーネルは Rust 製（Asterinas）を優先する（ユーザーの決定）。
+- 理由: CPU 描画なら GPU ドライバも DRM も不要で、QEMU と実機（UEFI が初期化した画面）の両方で早く動かせる。GPU の経路は、NVIDIA open modules + NVRM（Haiku の先例）を選ぶと DRM 基盤が要らない可能性があり、先に DRM 基盤を作ると無駄になる恐れがある。
+- 候補の UI ライブラリ: BUI（C11、CPU のソフトウェアラスタライザが既定、`BuiRaster` でピクセル配列に出力可能、wasm は wasip1 のみ）。ライセンスは GPL-3.0-or-later で、採用は未決定。
+- 次の関門: 今の PVH 直接起動にはブートフレームバッファがなく、Asterinas の simpledrm が登録されない。UEFI 起動か virtio-gpu の 2D 表示が必要。
+- 未確認: Asterinas の入力デバイス（`/dev/input`）の動作。

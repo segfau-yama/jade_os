@@ -1,3 +1,5 @@
+> **保留中（ADR-016）**: UI は CPU 描画を先に行う方針になったため、この計画のスライス 1〜7 は保留している。GPU 経路として NVIDIA open modules + NVRM を選ぶと、描画に汎用 DRM 基盤が要らない可能性がある（docs/GPU_PORTING.md）。
+
 # G2 設計: GPU 非依存のカーネル基盤（firmware、PRIME/dma-buf、syncobj/fence、sysfs/poll、大容量 DMA）
 
 作成日: 2026-12-02。対象は kernel/asterinas v0.19.0（`kernel/comps/drm` ほか）。この文書は G2.0（土台と設計）の成果で、機能のカーネル実装はまだしていない。「確認済み」はこの環境でソースを読んだか、QEMU（TCG、KVM なし）で実行した事実。「未確認」は読んでいない、または実行していない。Linux の uAPI（ioctl 番号、構造体）は Linux のヘッダを参照せずに記憶から書いたため、実装前に `drm.h` / `sync_file.h` / `dma-buf.h` で照合する（未確認）。
