@@ -19,6 +19,7 @@ native | pulley) ;;
 esac
 
 mkdir -p "$root/build"
+"$root/scripts/kernel-patches.sh" prepare
 if [ "$INIT" = mesa ]; then
     "$root/image/mesa/rootfs.sh"
 elif [ "$INIT" = runtime ]; then
@@ -44,8 +45,11 @@ if [ "$INIT" = runtime ]; then
     extra_files+=(build/app.cwasm)
 fi
 
+# The patched worktree is mounted over the submodule path: cargo-osdk (installed in a named volume) has
+# /root/jade_os/kernel/asterinas baked in, and the build then needs no other change.
 # Named volumes cache the crate registry and the installed cargo-osdk between runs.
 docker run "${docker_opts[@]}" \
+    -v "$root/$kernel_src_rel:/root/jade_os/kernel/asterinas" \
     -v jade_os_cargo_registry:/root/.cargo/registry \
     -v jade_os_osdk:/opt/osdk \
     -e CARGO_INSTALL_ROOT="/opt/osdk/$ASTERINAS_TAG" \

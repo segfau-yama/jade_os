@@ -5,8 +5,11 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=../versions.env
 source "$root/versions.env"
 dev_image=asterinas/dev:$DEV_IMAGE_TAG
+# Patched copy of kernel/asterinas that is built (see scripts/kernel-patches.sh).
+kernel_src_rel=build/asterinas-src
 
-# Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime) or "mesa"
+# Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime), "drm" (image/drm-probe,
+# DRM uAPI baseline; G2) or "mesa"
 # (busybox + Mesa lavapipe rootfs, image/mesa; GPU investigation G1).
 default_timeout=300
 INIT=${INIT:-hello}
@@ -21,6 +24,11 @@ runtime)
     init_bin=$root/runtime/target/x86_64-unknown-linux-musl/release/jade-runtime
     default_expect='Hello, WASI 0.3!'
     ;;
+drm)
+    init_manifest=$root/image/drm-probe/Cargo.toml
+    init_bin=$root/image/drm-probe/target/x86_64-unknown-linux-musl/release/drm-probe
+    default_expect='drm-probe: done'
+    ;;
 mesa)
     init_manifest=
     init_bin=$root/build/mesa/rootfs
@@ -28,7 +36,7 @@ mesa)
     default_timeout=1800
     ;;
 *)
-    echo "error: INIT must be 'hello', 'runtime' or 'mesa' (got '$INIT')" >&2
+    echo "error: INIT must be 'hello', 'runtime', 'drm' or 'mesa' (got '$INIT')" >&2
     exit 2
     ;;
 esac
