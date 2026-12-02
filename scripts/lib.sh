@@ -8,8 +8,19 @@ dev_image=asterinas/dev:$DEV_IMAGE_TAG
 # Patched copy of kernel/asterinas that is built (see scripts/kernel-patches.sh).
 kernel_src_rel=build/asterinas-src
 
+# Boot method: "pvh" (default; -kernel build/kernel.elf) or "uefi" (OVMF + Linux EFI handover bzImage,
+# GOP framebuffer; docs/UEFI_FB.md).
+BOOT=${BOOT:-pvh}
+case "$BOOT" in
+pvh | uefi) ;;
+*)
+    echo "error: BOOT must be 'pvh' or 'uefi' (got '$BOOT')" >&2
+    exit 2
+    ;;
+esac
+
 # Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime), "drm" (image/drm-probe,
-# DRM uAPI baseline; G2) or "mesa"
+# DRM uAPI baseline; G2), "fb" (image/fb-demo, draws a test pattern via KMS) or "mesa"
 # (busybox + Mesa lavapipe rootfs, image/mesa; GPU investigation G1).
 default_timeout=300
 INIT=${INIT:-hello}
@@ -29,6 +40,11 @@ drm)
     init_bin=$root/image/drm-probe/target/x86_64-unknown-linux-musl/release/drm-probe
     default_expect='drm-probe: done'
     ;;
+fb)
+    init_manifest=$root/image/fb-demo/Cargo.toml
+    init_bin=$root/image/fb-demo/target/x86_64-unknown-linux-musl/release/fb-demo
+    default_expect='fb-demo: drawn'
+    ;;
 mesa)
     init_manifest=
     init_bin=$root/build/mesa/rootfs
@@ -36,7 +52,7 @@ mesa)
     default_timeout=1800
     ;;
 *)
-    echo "error: INIT must be 'hello', 'runtime', 'drm' or 'mesa' (got '$INIT')" >&2
+    echo "error: INIT must be 'hello', 'runtime', 'drm', 'fb' or 'mesa' (got '$INIT')" >&2
     exit 2
     ;;
 esac
@@ -92,8 +108,17 @@ if [ -w /dev/kvm ]; then
 else
     qemu_cmd+=(-accel tcg -cpu Icelake-Server,+x2apic)
 fi
-qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -serial stdio -monitor none
-    -kernel /root/jade_os/build/kernel.elf
+qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -serial stdio -monitor none)
+if [ "$BOOT" = uefi ]; then
+    # OVMF boots the EFI-handover bzImage; its GOP framebuffer comes from the std VGA (bochs) device.
+    # QMP (screendump) is a unix socket in the mounted build/ directory.
+    qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std
+        -qmp unix:/root/jade_os/build/qmp.sock,server=on,wait=off
+        -kernel /root/jade_os/build/kernel.bzimage)
+else
+    qemu_cmd+=(-kernel /root/jade_os/build/kernel.elf)
+fi
+qemu_cmd+=(
     -initrd /root/jade_os/build/initramfs.cpio.gz
     -append "earlycon console=ttyS0 loglevel=${KERNEL_LOGLEVEL:-warn}"
     -netdev "user,id=net0,hostfwd=tcp:$fwd_addr:7000-:7,hostfwd=tcp:$fwd_addr:8080-:80"
