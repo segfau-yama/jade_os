@@ -125,3 +125,11 @@
 - 理由: BUI（C）を WASI 0.3 のコンポーネントにする確立した道がない（wasi-libc の p3 対応が未確認、p1 から p3 へのアダプタがない）。Rust 製なら、これまでに動いた `wasip3` crate と wasm32-unknown-unknown のビルドの延長で作れる見込み。BUI の GPL-3.0-or-later の扱いも不要になる。
 - 引き続き有効: ADR-016（CPU 描画を先に）、ADR-017（jade:ui、ピクセル転送型）。UI ライブラリはゲストの wasm の中でピクセル配列に描き、変更した矩形をホストに渡す。
 - 次: wasm（WASI 0.3、スレッドなし、ファイルなし）で動き、ピクセル配列に描けて、入力を注入できる Rust 製の UI ライブラリの候補の調査と、ホスト上での小さな検証。
+
+## ADR-020 仕様の確定: CPU + WASI 0.3 + CUI の OS（2026-12-03）
+- 決定（ユーザー）: WASI にこだわり、性能よりも WASI の利点（サンドボックス、言語非依存のアプリ、カーネルからの独立）を取る。GPU と GUI はやめ、CPU と CUI の OS にする。
+- 理由: GPU をフルに使う高性能な OS には WASI が向かない（GPU の標準 API がない、境界のコピー、wasm の 32 ビットメモリと 128 ビット SIMD、p3 のスレッド）。CUI なら入出力が WASI 0.3 の標準（`wasi:cli` の stdin、stdout、terminal）で完結し、独自の UI の ABI が要らない。Mesa と Vulkan が不要になるので、カーネルを WASI ランタイムが使う機能に向けて削れる（ADR-012 の当初の狙いが再び有効になる）。
+- 置き換わる決定（経緯の記録として残す）: ADR-007（GPU の最終目標）、ADR-013（GPU 対応を優先）、ADR-016（GUI を CPU 描画で）、ADR-017（jade:ui）、ADR-018（BUI）、ADR-019（Rust 製の UI ライブラリ）。docs/G2_PLAN.md、docs/GPU_*.md、docs/UI_ABI.md、wit/jade-ui/ は記録として残す。
+- 引き続き有効: ADR-001（Asterinas）、ADR-003（起動）、ADR-004〜006、ADR-008〜012、ADR-014、ADR-015。
+- 残す成果: jade-runtime と WASI のアプリ、AOT、権限、テスト基盤、カーネルパッチの仕組み、UEFI 起動（BOOT=uefi）、入力の確認（INIT=input）。フレームバッファと入力は、実機の CUI（C5）で使う。
+- 未決: GPU と GUI の検証用のコード（image/fb-demo、image/drm-probe、image/mesa、INIT=fb、INIT=drm、INIT=mesa）を残すか消すか。git stash の glibc の検証（不要になった）を破棄するか。

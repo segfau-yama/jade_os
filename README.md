@@ -1,13 +1,13 @@
 # jade_os
 
-**WASI 0.3 ランタイムだけが動く**、単機能の自作 OS。
+**WASI 0.3 のアプリだけが動く、CPU + CUI の自作 OS**（仕様は ADR-020）。
 
-- ユーザー空間で動くのは WASI 0.3.1 (Preview 3) の WebAssembly コンポーネントのみ
+- カーネル: Asterinas（Rust 製）。自作カーネルは作らず、WASI ランタイムが使う機能に向けて削る（ADR-012）
+- ユーザー空間: PID1 の `jade-runtime`（Wasmtime、AOT の `.cwasm`）が、WASI 0.3 のコンポーネントだけを動かす。サンドボックスは `/app.caps` の権限で行う
+- UI: CUI（文字の入出力）。標準の `wasi:cli`（stdin、stdout、terminal）を使う。GPU と GUI は扱わない
 - 実行環境は QEMU（x86_64）。実機対応は後回し
-- 第1段階: 既存の Rust 製カーネルに WASI 0.3 ランタイムを移植
-- 第2段階: Asterinas を、WASI ランタイム・Vulkan・ハードウェアドライバが動く最小のカーネルへ削る（自作カーネルは作らない）
 
-計画の詳細は [docs/PLAN.md](docs/PLAN.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
+計画の詳細は [docs/PLAN.md](docs/PLAN.md)、設計判断は [docs/DECISIONS.md](docs/DECISIONS.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。GPU と GUI の調査（docs/GPU_*.md、docs/UI_ABI.md、docs/UEFI_FB.md、docs/INPUT.md）は記録として残している。
 
 ## ビルドと起動
 前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき app のビルドに使用）。バージョンは [versions.env](versions.env) で固定。
