@@ -66,9 +66,9 @@ esac
 # Which app jade-runtime runs when INIT=runtime (packed as /app.cwasm).
 APP=${APP:-hello}
 case "$APP" in
-hello | tcp-echo | web-api) ;;
+hello | tcp-echo | web-api | line-echo) ;;
 *)
-    echo "error: APP must be 'hello', 'tcp-echo' or 'web-api' (got '$APP')" >&2
+    echo "error: APP must be 'hello', 'tcp-echo', 'web-api' or 'line-echo' (got '$APP')" >&2
     exit 2
     ;;
 esac
@@ -97,7 +97,11 @@ if [ -n "${HTTPS_PROXY:-}" ]; then
         -v "${SSL_CERT_FILE:-/root/.ccr/ca-bundle.crt}:/ca.crt:ro")
 fi
 
-# QEMU command line (to run inside the dev container). Uses KVM when available.
+# Serial console (guest ttyS0): QEMU's stdout. scripts/test.sh replaces it by a unix socket when the
+# test has to type into the console (APP=line-echo). Callers append it to qemu_cmd.
+serial_opts=(-serial stdio)
+
+# QEMU command line (to run inside the dev container), without serial_opts. Uses KVM when available.
 # Host ports 7000 (tcp-echo) and 8080 (web-api) are forwarded to guest ports 7 and 80;
 # the guest address 10.0.2.15 is fixed by Asterinas, so no DHCP is needed.
 # Without host networking the container must publish the ports (reachable on host loopback).
@@ -114,7 +118,7 @@ if [ -w /dev/kvm ]; then
 else
     qemu_cmd+=(-accel tcg -cpu Icelake-Server,+x2apic)
 fi
-qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -serial stdio -monitor none)
+qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -monitor none)
 if [ "$BOOT" = uefi ]; then
     # OVMF boots the EFI-handover bzImage; its GOP framebuffer comes from the std VGA (bochs) device.
     qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std -kernel /root/jade_os/build/kernel.bzimage)

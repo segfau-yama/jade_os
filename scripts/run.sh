@@ -8,4 +8,4 @@ source "$(dirname "$0")/lib.sh"
 require_docker
 
 exec docker run "${docker_opts[@]}" "${qemu_docker_opts[@]}" "$dev_image" \
-    timeout "${RUN_TIMEOUT:-0}" "${qemu_cmd[@]}"
+    timeout "${RUN_TIMEOUT:-0}" "${qemu_cmd[@]}" "${serial_opts[@]}"

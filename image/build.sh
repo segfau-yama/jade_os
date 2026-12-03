@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot; BOOT=uefi: build/kernel.bzimage, Linux EFI handover boot) and build/initramfs.cpio.gz
 # (static musl binary selected by INIT=hello|runtime as /init, or the INIT=mesa rootfs directory; with INIT=runtime the
-# component apps/$APP, APP=hello|tcp-echo|web-api, is precompiled by runtime/jade-precompile and packed as
+# component apps/$APP, APP=hello|tcp-echo|web-api|line-echo, is precompiled by runtime/jade-precompile and packed as
 # /app.cwasm; CWASM_TARGET=native (default)|pulley selects the code target and must match the runtime build).
 # Requires docker and the rust target x86_64-unknown-linux-musl on the host.
 set -euo pipefail

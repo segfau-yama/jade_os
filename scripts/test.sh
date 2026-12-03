@@ -7,6 +7,8 @@
 #            (use BOOT=uefi: the PVH boot has no framebuffer)
 #   INIT=input: after "input-probe: ready", sends key 'a' and a relative mouse move + left click over QMP
 #               (scripts/input-send.py) and checks the evdev events on the serial console (docs/INPUT.md)
+#   INIT=runtime APP=line-echo: the serial console is a unix socket (build/serial.sock); scripts/serial-chat.py types
+#            "hello jade" and "quit" and checks the replies (docs/CONSOLE.md). Serial log: build/logs/*-serial.log
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
 # Env:   EXPECT, TIMEOUT (defaults: per-INIT string and timeout). Log: build/logs/.
@@ -20,6 +22,7 @@ timeout=${2:-${TIMEOUT:-$default_timeout}}
 mkdir -p "$root/build/logs"
 log=$root/build/logs/test-$(date +%Y%m%d-%H%M%S).log
 name=jade-os-test-$$
+failure_log=$log # what to show when the test fails
 
 # Succeeds when the guest answers on 127.0.0.1:7000 with exactly what was sent.
 check_tcp_echo() (
@@ -62,19 +65,40 @@ check_input() {
     done
 }
 
+# Types into the serial console (once: the guest consumed the input, a retry would wait for output
+# that never comes) and succeeds when the app answered. On failure the QEMU is killed, which ends the wait.
+line_echo_chat_failed=
+check_line_echo() {
+    [ -z "$line_echo_chat_failed" ] || return 1
+    "$root/scripts/serial-chat.py" "$root/build/serial.sock" "$timeout" \
+        'expect:line-echo: stdin is a terminal' 'send:hello jade' 'expect:echo: hello jade' \
+        'send:quit' 'expect:line-echo: bye' && return 0
+    line_echo_chat_failed=1
+    docker kill "$name" >/dev/null 2>&1 || true
+    return 1
+}
+
 check_serial() { grep -qF -- "$expect" "$log"; }
 
 case "$INIT:$APP" in
 runtime:tcp-echo) check=check_tcp_echo what="TCP echo on 127.0.0.1:7000" ;;
 runtime:web-api) check=check_web_api what="web-api on 127.0.0.1:8080" ;;
+runtime:line-echo)
+    check=check_line_echo what="typing into the serial console"
+    # The serial console is a socket, so QEMU logs what the guest prints (its own stdout stays empty).
+    failure_log=${log%.log}-serial.log
+    serial_opts=(-chardev
+        "socket,id=ser0,path=/root/jade_os/build/serial.sock,server=on,wait=off,logfile=/root/jade_os/build/logs/${failure_log##*/}"
+        -serial chardev:ser0)
+    ;;
 fb:*) check=check_fb what="screenshot of the fb-demo pattern" ;;
 input:*) check=check_input what="input events sent over QMP" ;;
 *) check=check_serial what="serial output: $expect" ;;
 esac
 
-rm -f "$root/build/qmp.sock" "$root/build/screenshot.ppm" "$root/build/screenshot.png"
+rm -f "$root/build/serial.sock" "$root/build/qmp.sock" "$root/build/screenshot.ppm" "$root/build/screenshot.png"
 docker run --name "$name" "${docker_opts[@]}" "${qemu_docker_opts[@]}" "$dev_image" \
-    "${qemu_cmd[@]}" >"$log" 2>&1 </dev/null &
+    "${qemu_cmd[@]}" "${serial_opts[@]}" >"$log" 2>&1 </dev/null &
 trap 'docker kill "$name" >/dev/null 2>&1 || true; wait 2>/dev/null || true' EXIT
 
 echo "waiting up to ${timeout}s for: $what (log: $log)"
@@ -86,11 +110,11 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     fi
     if ! kill -0 $! 2>/dev/null; then
         echo "FAIL: QEMU exited before the expected output appeared" >&2
-        tail -n 20 "$log" >&2
+        tail -n 20 "$failure_log" >&2
         exit 1
     fi
     sleep 1
 done
 echo "FAIL: timeout after ${timeout}s" >&2
-tail -n 20 "$log" >&2
+tail -n 20 "$failure_log" >&2
 exit 1

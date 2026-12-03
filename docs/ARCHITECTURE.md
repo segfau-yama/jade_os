@@ -149,16 +149,16 @@ flowchart LR
     kern --> test
 ```
 
-## 5. 計画中の CUI（C1・C2、未実装）
+## 5. CUI（C1 実装済み、C2 以降は計画中）
 
-アプリの起動方法（シェルがホストに頼む独自の WIT か、ランタイム内蔵のランチャか）は C2 で決める。
+アプリの起動方法（シェルがホストに頼む独自の WIT か、ランタイム内蔵のランチャか）は C2 で決める。実線は実装済み（C1。`apps/line-echo` で確認。docs/CONSOLE.md）、点線は計画中。
 
 ```mermaid
 flowchart LR
-    term["シリアル端末 / キーボード（C5）"] -.-> stdin["wasi:cli/stdin"]
+    term["シリアル端末 / キーボード（C5）"] --> stdin["wasi:cli/stdin"]
     stdin -.-> sh["shell（WASI 0.3）"]
     sh -.-> stdout["wasi:cli/stdout"]
-    stdout -.-> term
+    stdout --> term
     sh -.->|"アプリの起動を依頼（C2 で設計）"| rt["jade-runtime"]
     rt -.->|"権限付きで起動"| app["CUI アプリ"]
     app -.-> stdout
