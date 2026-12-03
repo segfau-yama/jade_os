@@ -119,3 +119,9 @@
 - 確認済み: ヘッドレスで描画できる（`BUI_raster_create`、`BK_context_new`、`BK_render`、ピクセルは `BUI_raster_pixels`）。入力は `BK_press`、`BK_motion`、`BK_key`、`BK_wheel` などで注入できる。
 - 日本語: 既定の埋め込みフォントは Inter のみで CJK 非対応。`BUI_text_add_font` で外部フォントを登録できるため、OFL の CJK フォントの埋め込みが必要になる。
 - 次: wasi-sdk 34 の wasip3 ターゲットで BUI のヘッドレス描画を wasm コンポーネント（p3 の import のみ）にできるかの検証（スパイク）。
+
+## ADR-019 WASI を続け、UI ライブラリを wasm 向けの Rust 製に替える（2026-12-03）
+- 決定（ユーザー）: WASI の利点（サンドボックス、言語非依存のアプリ基盤、カーネルからの独立）を受けるため、WASI 0.3 を続ける。UI ライブラリは BUI をやめ、Rust 製で WASI 0.3（`wasip3` crate、wasm32 のコンポーネント）と相性のよい CPU 描画のものに替える。ADR-018 の BUI の採用は取り消す。全アプリを自作すること、フォントは当面適当なものでよいこと、ポインタ位置の累積は保留のことは引き続き有効。
+- 理由: BUI（C）を WASI 0.3 のコンポーネントにする確立した道がない（wasi-libc の p3 対応が未確認、p1 から p3 へのアダプタがない）。Rust 製なら、これまでに動いた `wasip3` crate と wasm32-unknown-unknown のビルドの延長で作れる見込み。BUI の GPL-3.0-or-later の扱いも不要になる。
+- 引き続き有効: ADR-016（CPU 描画を先に）、ADR-017（jade:ui、ピクセル転送型）。UI ライブラリはゲストの wasm の中でピクセル配列に描き、変更した矩形をホストに渡す。
+- 次: wasm（WASI 0.3、スレッドなし、ファイルなし）で動き、ピクセル配列に描けて、入力を注入できる Rust 製の UI ライブラリの候補の調査と、ホスト上での小さな検証。
