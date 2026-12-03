@@ -1,6 +1,7 @@
 //! The terminal: one thread reads it, and the input goes to the foreground app only.
 
-use std::io::Read;
+use std::io::{Read, Write};
+use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
@@ -58,35 +59,117 @@ pub enum Route<'a, T> {
     Ignore,
 }
 
-/// The apps that read the terminal, the last one being the foreground. The first (the shell)
-/// cannot be interrupted: there is nothing to go back to.
+/// Identifies one app in a `Foreground`, so that it can remove itself and nobody else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppId(u64);
+
 #[derive(Debug)]
-pub struct Foreground<T>(Vec<T>);
+struct Entry<T> {
+    id: AppId,
+    app: T,
+    /// Ctrl-C was delivered to it; it is only waiting to end, so it gets no more input.
+    interrupted: bool,
+}
+
+/// The apps that read the terminal. The last one that has not been interrupted is the foreground.
+/// The first (the shell) cannot be interrupted: there is nothing to go back to. After the terminal
+/// ended (`closed`) no app is kept: each one sees an end of input.
+#[derive(Debug)]
+pub struct Foreground<T> {
+    entries: Vec<Entry<T>>,
+    next_id: u64,
+    open: bool,
+}
 
 impl<T> Foreground<T> {
     pub fn new() -> Self {
-        Self(Vec::new())
+        Self {
+            entries: Vec::new(),
+            next_id: 0,
+            open: true,
+        }
     }
 
-    pub fn pushed(self, app: T) -> Self {
-        Self(self.0.into_iter().chain([app]).collect())
+    /// Puts `app` in front. The returned id removes it again.
+    pub fn pushed(self, app: T) -> (Self, AppId) {
+        let id = AppId(self.next_id);
+        let entry = Entry {
+            id,
+            app,
+            interrupted: false,
+        };
+        let entries = if self.open {
+            self.entries.into_iter().chain([entry]).collect()
+        } else {
+            self.entries
+        };
+        let next_id = self.next_id + 1;
+        (
+            Self {
+                entries,
+                next_id,
+                ..self
+            },
+            id,
+        )
     }
 
-    pub fn popped(mut self) -> Self {
-        self.0.pop();
-        self
+    /// Without the app `id` (no change if it is not there, e.g. after `closed`).
+    pub fn removed(self, id: AppId) -> Self {
+        let entries = self.entries.into_iter().filter(|e| e.id != id).collect();
+        Self { entries, ..self }
+    }
+
+    /// With the foreground app marked as interrupted, so later input goes to the app below it.
+    /// Does nothing when only the shell is left.
+    pub fn interrupted(self) -> Self {
+        let target = self.interruptible();
+        let entries = self
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, entry)| Entry {
+                interrupted: entry.interrupted || Some(i) == target,
+                ..entry
+            })
+            .collect();
+        Self { entries, ..self }
+    }
+
+    /// The terminal ended: drops every app (each sees an end of input) and keeps no later one.
+    pub fn closed(self) -> Self {
+        Self {
+            entries: Vec::new(),
+            open: false,
+            ..self
+        }
     }
 
     pub fn depth(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
 
     pub fn route<'a>(&'a self, input: &'a Input) -> Route<'a, T> {
-        match (self.0.last(), input) {
-            (Some(app), Input::Data(bytes)) => Route::Send(app, bytes),
-            (Some(app), Input::Interrupt) if self.0.len() > 1 => Route::Interrupt(app),
-            _ => Route::Ignore,
+        match (self.front(), input) {
+            (Some(entry), Input::Data(bytes)) => Route::Send(&entry.app, bytes),
+            (Some(_), Input::Interrupt) => self
+                .interruptible()
+                .map_or(Route::Ignore, |i| Route::Interrupt(&self.entries[i].app)),
+            (None, _) => Route::Ignore,
         }
+    }
+
+    /// The last app that has not been interrupted.
+    fn front(&self) -> Option<&Entry<T>> {
+        self.entries.iter().rev().find(|e| !e.interrupted)
+    }
+
+    /// Index of the app Ctrl-C would stop: the front one, unless it is the shell.
+    fn interruptible(&self) -> Option<usize> {
+        self.entries
+            .iter()
+            .rposition(|e| !e.interrupted)
+            .filter(|&i| i > 0)
     }
 }
 
@@ -103,30 +186,37 @@ struct Sink {
 }
 
 /// The terminal. Created once, by the runtime that hosts a shell.
-pub struct Console {
+pub(crate) struct Console {
     // Replaced as a whole on every change (`Foreground` is a value); the lock only orders the
     // replacements between the reader task and the apps that start and end.
     foreground: Mutex<Foreground<Sink>>,
 }
 
 impl Console {
+    /// A console that nothing reads yet.
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            foreground: Mutex::new(Foreground::new()),
+        })
+    }
+
     /// Turns the kernel's Ctrl-C handling off, starts the reader thread and the task that routes
-    /// its input. Needs a Tokio runtime.
-    pub fn start() -> Result<Arc<Self>> {
-        disable_signals();
+    /// its input. Needs a Tokio runtime. The terminal gets its settings back when the returned
+    /// `TerminalMode` is dropped.
+    pub(crate) fn start() -> Result<(Arc<Self>, TerminalMode)> {
+        let mode = TerminalMode::interrupt_as_character();
         let (tx, rx) = unbounded_channel();
         std::thread::Builder::new()
             .name("console".into())
             .spawn(move || read_terminal(tx))
             .map_err(|e| format_err!("cannot start the console thread: {e}"))?;
-        let console = Arc::new(Self {
-            foreground: Mutex::new(Foreground::new()),
-        });
+        let console = Self::new();
         tokio::spawn(route_input(console.clone(), rx));
-        Ok(console)
+        Ok((console, mode))
     }
 
-    /// Makes a new app the foreground until the returned `Attachment` is dropped.
+    /// Makes a new app the foreground until the returned `Attachment` is dropped. After the
+    /// terminal ended the app gets an input that is at its end already.
     pub(crate) fn attach(self: &Arc<Self>) -> (ConsoleStdin, Attachment) {
         let (data, rx) = unbounded_channel();
         let interrupt = Arc::new(Notify::new());
@@ -134,9 +224,10 @@ impl Console {
             data,
             interrupt: interrupt.clone(),
         };
-        self.update(|foreground| foreground.pushed(sink));
+        let id = self.update_with(|foreground| foreground.pushed(sink));
         let attachment = Attachment {
             console: self.clone(),
+            id,
             interrupt,
         };
         (ConsoleStdin::new(rx), attachment)
@@ -149,24 +240,39 @@ impl Console {
     }
 
     fn update(&self, change: impl FnOnce(Foreground<Sink>) -> Foreground<Sink>) {
+        self.update_with(|foreground| (change(foreground), ()));
+    }
+
+    /// Like `update`, and gives back what `change` returned next to the new value.
+    fn update_with<R>(&self, change: impl FnOnce(Foreground<Sink>) -> (Foreground<Sink>, R)) -> R {
         let mut guard = self.lock();
-        let current = std::mem::take(&mut *guard);
-        *guard = change(current);
+        let (next, result) = change(std::mem::take(&mut *guard));
+        *guard = next;
+        result
     }
 
     fn deliver(&self, input: &Input) {
-        match self.lock().route(input) {
-            // A closed receiver means the app is ending; its input is not needed any more.
-            Route::Send(sink, bytes) => drop(sink.data.send(bytes.to_vec())),
-            Route::Interrupt(sink) => sink.interrupt.notify_one(),
-            Route::Ignore => {}
-        }
+        // One lock for the routing and the marking, so that input behind a Ctrl-C finds the
+        // interrupted app already marked.
+        self.update(|foreground| {
+            match foreground.route(input) {
+                // A closed receiver means the app is ending; its input is not needed any more.
+                Route::Send(sink, bytes) => drop(sink.data.send(bytes.to_vec())),
+                Route::Interrupt(sink) => sink.interrupt.notify_one(),
+                Route::Ignore => {}
+            }
+            match input {
+                Input::Interrupt => foreground.interrupted(),
+                Input::Data(_) => foreground,
+            }
+        });
     }
 }
 
-/// Keeps an app in the foreground. Dropping it gives the terminal back to the previous app.
+/// Keeps an app in the foreground. Dropping it removes that app, and only that one.
 pub(crate) struct Attachment {
     console: Arc<Console>,
+    id: AppId,
     interrupt: Arc<Notify>,
 }
 
@@ -179,7 +285,8 @@ impl Attachment {
 
 impl Drop for Attachment {
     fn drop(&mut self) {
-        self.console.update(Foreground::popped);
+        let id = self.id;
+        self.console.update(|foreground| foreground.removed(id));
     }
 }
 
@@ -189,8 +296,9 @@ async fn route_input(console: Arc<Console>, mut rx: UnboundedReceiver<Vec<u8>>) 
             .iter()
             .for_each(|input| console.deliver(input));
     }
-    // End of input: dropping the senders gives every app an end of stream.
-    console.update(|_| Foreground::new());
+    // End of input: dropping the senders gives every app an end of stream, and so it does for
+    // the apps that start later.
+    console.update(Foreground::closed);
 }
 
 /// Blocking read loop of the reader thread. Ends at end of input or on a read error.
@@ -211,26 +319,65 @@ fn read_terminal(tx: UnboundedSender<Vec<u8>>) {
     }
 }
 
-/// Switches off the kernel's signal characters and makes Ctrl-C end a line, so that a canonical
-/// `read` returns it at once. Best effort: without a terminal (a pipe on a dev host) there is
-/// nothing to change.
-fn disable_signals() {
-    // SAFETY: `termios` is plain data that `tcgetattr` fills in; both calls only use fd 0 and the
-    // local struct, and a failure is reported through the return value.
-    unsafe {
-        let mut termios: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(0, &mut termios) != 0 {
-            return;
+/// The terminal settings from before `Console::start` changed them, put back on drop.
+pub(crate) struct TerminalMode(Option<libc::termios>);
+
+impl TerminalMode {
+    /// Switches off the kernel's signal characters and makes Ctrl-C end a line, so that a
+    /// canonical `read` returns it at once. Only a terminal is changed (a pipe on a dev host has
+    /// nothing to change). A failure is logged and the console goes on: PID 1 must not panic.
+    fn interrupt_as_character() -> Self {
+        // SAFETY: `isatty` only looks at fd 0.
+        if unsafe { libc::isatty(0) } != 1 {
+            return Self(None);
         }
-        termios.c_lflag &= !libc::ISIG;
-        termios.c_cc[libc::VEOL] = INTERRUPT;
-        libc::tcsetattr(0, libc::TCSANOW, &termios);
+        let Some(original) = read_termios() else {
+            note("cannot read the terminal settings; Ctrl-C will not work");
+            return Self(None);
+        };
+        let mut changed = original;
+        changed.c_lflag &= !libc::ISIG;
+        changed.c_cc[libc::VEOL] = INTERRUPT;
+        if write_termios(&changed) {
+            Self(Some(original))
+        } else {
+            note("cannot change the terminal settings; Ctrl-C will not work");
+            Self(None)
+        }
     }
+}
+
+impl Drop for TerminalMode {
+    fn drop(&mut self) {
+        if let Some(original) = &self.0 {
+            if !write_termios(original) {
+                note("cannot restore the terminal settings");
+            }
+        }
+    }
+}
+
+fn read_termios() -> Option<libc::termios> {
+    let mut termios = MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: `tcgetattr` writes a whole `termios` through the pointer, which is valid for it.
+    let done = unsafe { libc::tcgetattr(0, termios.as_mut_ptr()) } == 0;
+    // SAFETY: `tcgetattr` returned 0, so it has filled in the struct.
+    done.then(|| unsafe { termios.assume_init() })
+}
+
+fn write_termios(termios: &libc::termios) -> bool {
+    // SAFETY: `termios` is a valid reference for the call, which only reads it.
+    unsafe { libc::tcsetattr(0, libc::TCSANOW, termios) == 0 }
+}
+
+/// Reports to stderr. `writeln!` instead of `eprintln!`: as PID 1 a closed stderr must not panic.
+fn note(message: &str) {
+    let _ = writeln!(std::io::stderr(), "jade-runtime: {message}");
 }
 
 /// The input of one app: what the console routed to it while it was in the foreground.
 #[derive(Clone)]
-pub(crate) struct ConsoleStdin(Arc<Mutex<Inbox>>);
+pub struct ConsoleStdin(Arc<Mutex<Inbox>>);
 
 /// Bytes received but not yet read by the guest (an I/O buffer).
 struct Inbox {
@@ -239,7 +386,8 @@ struct Inbox {
 }
 
 impl ConsoleStdin {
-    fn new(rx: UnboundedReceiver<Vec<u8>>) -> Self {
+    /// The input made of what is sent to `rx`; it ends when every sender is gone.
+    pub fn new(rx: UnboundedReceiver<Vec<u8>>) -> Self {
         Self(Arc::new(Mutex::new(Inbox {
             rx,
             pending: Vec::new(),

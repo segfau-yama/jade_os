@@ -10,7 +10,7 @@ use crate::console::ConsoleStdin;
 use crate::valid_component::Kind;
 
 /// Where a guest's stdin and arguments come from.
-pub(crate) enum Stdio {
+pub enum Stdio {
     /// The runtime's own stdin and arguments (the first app).
     Inherit,
     /// The console, while the app is in the foreground, with its own arguments.
@@ -62,10 +62,11 @@ impl Permission {
         matches!(kind, Kind::Command) && self.net
     }
 
-    /// Public so tests can check the socket rules (e.g. a service never gets sockets) without
-    /// running a guest. Whether the guest may use a socket address: bind/listen only on `GUEST_BIND_IP`, accept
-    /// anything, everything else (outbound connect, UDP) denied. Nothing at all unless
-    /// the guest `may_listen`.
+    /// Whether the guest may use a socket address. Public so tests can check the socket rules
+    /// without running a guest.
+    /// Bind and listen are allowed only on `GUEST_BIND_IP`, accept on any address, and everything
+    /// else (outbound connect, UDP) is denied.
+    /// Nothing at all is allowed unless the guest `may_listen`.
     pub fn allows_socket(&self, kind: Kind, ip: IpAddr, use_: SocketAddrUse) -> bool {
         self.may_listen(kind)
             && match use_ {
@@ -75,8 +76,10 @@ impl Permission {
             }
     }
 
-    /// Guest context: stdio and args (`stdio` says where they come from), TCP servers if the guest `may_listen` (bind restricted
-    /// to `GUEST_BIND_IP`, no outbound connects). UDP and name lookup stay denied.
+    /// The guest context: stdio and args come from `stdio`.
+    /// TCP servers are enabled if the guest `may_listen`, bound to `GUEST_BIND_IP` only, with no
+    /// outbound connects.
+    /// UDP and name lookup stay denied.
     pub(crate) fn to_wasi_ctx(self, kind: Kind, stdio: Stdio) -> WasiCtx {
         let mut builder = WasiCtx::builder();
         match stdio {

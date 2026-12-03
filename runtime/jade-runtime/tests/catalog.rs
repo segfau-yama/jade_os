@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use jade_engine::Target;
 use jade_runtime::catalog::{AppCatalog, AppName, CatalogError};
 
 fn names(candidates: &[&str]) -> Vec<bool> {
@@ -91,6 +92,22 @@ fn missing_directory_is_an_empty_catalog() {
 #[test]
 fn a_listed_file_that_is_not_a_cwasm_is_invalid() {
     let dir = Dir::with_files("invalid", &["hello.cwasm"]);
-    let error = AppCatalog::scan(&dir.0).read("hello").err();
+    let catalog = AppCatalog::scan(&dir.0);
+    let error = catalog.read(catalog.find("hello").unwrap()).err();
     assert_eq!(error, Some(CatalogError::Invalid));
+}
+
+#[test]
+fn a_listed_cwasm_is_read_with_its_caps() {
+    let engine = jade_engine::engine(Target::Pulley).unwrap();
+    let cwasm = engine.precompile_component(b"(component)").unwrap();
+    let dir = Dir::with_files("read", &[]);
+    std::fs::write(dir.0.join("shell.cwasm"), &cwasm).unwrap();
+    std::fs::write(dir.0.join("shell.caps"), b"spawn\n").unwrap();
+    std::fs::write(dir.0.join("plain.cwasm"), &cwasm).unwrap();
+    let catalog = AppCatalog::scan(&dir.0);
+    let (_, shell) = catalog.read(catalog.find("shell").unwrap()).unwrap();
+    let (_, plain) = catalog.read(catalog.find("plain").unwrap()).unwrap();
+    assert!(shell.may_spawn());
+    assert!(!plain.may_spawn());
 }

@@ -71,8 +71,7 @@ impl AppCatalog {
     }
 
     /// Reads the app's `.cwasm` and its permissions.
-    pub fn read(&self, name: &str) -> Result<(ValidCwasm, Permission), CatalogError> {
-        let app = self.find(name)?;
+    pub fn read(&self, app: &AppName) -> Result<(ValidCwasm, Permission), CatalogError> {
         let path = self.dir.join(format!("{}.cwasm", app.as_str()));
         let path = path.to_str().ok_or(CatalogError::Invalid)?;
         let cwasm = ValidCwasm::read(path).map_err(|_| CatalogError::Invalid)?;

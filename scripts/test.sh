@@ -10,7 +10,7 @@
 #   INIT=runtime APP=line-echo: the serial console is a unix socket (build/serial.sock); scripts/serial-chat.py types
 #            "hello jade" and "quit" and checks the replies (docs/CONSOLE.md). Serial log: build/logs/*-serial.log,
 #            serial-chat's error output: build/logs/*-chat.log
-#   INIT=runtime APP=shell: the same socket; types apps, hello, line-echo (with Ctrl-C), spin (Ctrl-C) and an unknown
+#   INIT=runtime APP=shell: the same socket; types apps, hello, line-echo (with Ctrl-C), spin (Ctrl-C), Ctrl-C at the prompt and an unknown
 #            name into the shell (docs/SHELL.md)
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
@@ -113,18 +113,26 @@ check_line_echo() {
 }
 
 # Types into the shell (once, like check_line_echo): the apps list, an app that ends, an interactive app
-# that ends on `quit`, Ctrl-C on an interactive app and on one that computes forever, an unknown app.
+# that ends on `quit`, Ctrl-C on an interactive app (its output must stop) and on one that computes forever,
+# Ctrl-C at the prompt (the shell must go on), an unknown app. The expected text starts at a line start (the
+# tty turns LF into CR LF) and ends with the next prompt, so that a substring elsewhere does not match.
 check_shell() {
     local status=0
-    "$root/scripts/serial-chat.py" "$serial_sock" "$timeout" \
-        'expect:jade shell' 'expect:jade> ' \
-        'send:apps' 'expect:hello' 'expect:line-echo' 'expect:spin' 'expect:jade> ' \
-        'send:hello' 'expect:Hello, WASI 0.3!' 'expect:jade> ' \
-        'send:line-echo' 'expect:line-echo: stdin is a terminal' 'send:hello jade' 'expect:echo: hello jade' \
-        'send:quit' 'expect:line-echo: bye' 'expect:jade> ' \
-        'send:line-echo' 'expect:line-echo: stdin is a terminal' 'ctrl:c' 'expect:line-echo: interrupted' 'expect:jade> ' \
-        'send:spin' 'expect:spin: start' 'ctrl:c' 'expect:spin: interrupted' 'expect:jade> ' \
-        'send:nosuch' 'expect:nosuch: not found' 'expect:jade> ' 2>>"$chat_log" || status=$?
+    local -r steps=(
+        $'expect:jade shell (type help)\r\njade> '
+        'send:apps' $'expect:apps\r\nhello\r\nline-echo\r\nspin\r\njade> '
+        'send:hello' $'expect:\r\nHello, WASI 0.3!\r\njade> '
+        'send:line-echo' $'expect:\r\nline-echo: stdin is a terminal\r\n'
+        'send:hello jade' $'expect:> echo: hello jade\r\n'
+        'send:quit' $'expect:> line-echo: bye\r\njade> '
+        'send:line-echo' $'expect:\r\nline-echo: stdin is a terminal\r\n'
+        'ctrl:c' $'expect:shell: line-echo: interrupted\r\njade> '
+        'send:late' $'expect:shell: late: not found\r\njade> ' 'absent:echo: late'
+        'send:spin' $'expect:\r\nspin: start\r\n' 'ctrl:c' $'expect:shell: spin: interrupted\r\njade> '
+        'ctrl:c' 'send:apps' $'expect:apps\r\nhello\r\nline-echo\r\nspin\r\njade> '
+        'send:nosuch' $'expect:\r\nshell: nosuch: not found\r\njade> '
+    )
+    "$root/scripts/serial-chat.py" "$serial_sock" "$timeout" "${steps[@]}" 2>>"$chat_log" || status=$?
     case $status in
     0) return 0 ;;
     3) return 1 ;;

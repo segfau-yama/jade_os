@@ -1,8 +1,6 @@
 //! Runs a validated component with the permissions it was granted.
 
 use jade_engine::Target;
-use std::sync::Arc;
-use std::time::Duration;
 
 use wasmtime::component::{Linker, ResourceTable};
 use wasmtime::{format_err, Engine, Result, Store};
@@ -11,10 +9,11 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::p3::bindings::Service;
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
-use crate::launcher::Launcher;
+use crate::launcher::Link;
 use crate::permission::{Permission, Stdio};
 use crate::process::{self, Spawner};
 use crate::server;
+use crate::ticker::Ticker;
 use crate::valid_component::{Kind, ValidComponent};
 use crate::valid_cwasm::ValidCwasm;
 
@@ -52,30 +51,12 @@ impl WasiView for State {
     }
 }
 
-/// Time between two epochs: how long a guest can run before the host may interrupt it.
-const EPOCH_TICK: Duration = Duration::from_millis(10);
-
-/// Advances the engine's epoch on a thread of its own (a computing guest blocks the executor, so
-/// a task could not). The thread ends with the engine.
-fn spawn_epoch_ticker(engine: &Engine) -> Result<()> {
-    let weak = engine.weak();
-    std::thread::Builder::new()
-        .name("epoch".into())
-        .spawn(move || {
-            while let Some(engine) = weak.upgrade() {
-                engine.increment_epoch();
-                drop(engine);
-                std::thread::sleep(EPOCH_TICK);
-            }
-        })
-        .map(drop)
-        .map_err(|e| format_err!("cannot start the epoch thread: {e}"))
-}
-
 /// Wasmtime engine plus a linker with the WASI p3 and HTTP p3 interfaces.
 pub struct Executor {
     engine: Engine,
     linker: Linker<State>,
+    /// Present when guests can be interrupted (see `with_ticker`).
+    ticker: Option<Ticker>,
 }
 
 impl Executor {
@@ -101,8 +82,24 @@ impl Executor {
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
         wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
         process::add_to_linker(&mut linker)?;
-        spawn_epoch_ticker(&engine)?;
-        Ok(Self { engine, linker })
+        Ok(Self {
+            engine,
+            linker,
+            ticker: None,
+        })
+    }
+
+    /// The same executor, with the clock that lets the host interrupt a guest that computes
+    /// without calling the host. Only an executor that runs apps for a launcher needs it: any
+    /// other thread would just tick for nothing.
+    pub fn with_ticker(self) -> Result<Self> {
+        let ticker = Some(Ticker::start(&self.engine)?);
+        Ok(Self { ticker, ..self })
+    }
+
+    /// Whether the clock for interrupting guests runs.
+    pub fn is_ticking(&self) -> bool {
+        self.ticker.as_ref().is_some_and(Ticker::is_running)
     }
 
     /// Deserializes `cwasm` with this executor's engine and checks that it is a WASI 0.3
@@ -112,31 +109,33 @@ impl Executor {
     }
 
     /// Runs a command to completion, or serves a service over HTTP (does not return normally).
-    pub async fn run(&self, component: &ValidComponent, permission: &Permission) -> Result<()> {
-        self.run_with(component, permission, Stdio::Inherit, None)
-            .await
+    /// Dropping the future ends the guest.
+    pub async fn run(
+        &self,
+        component: &ValidComponent,
+        permission: &Permission,
+        stdio: Stdio,
+    ) -> Result<()> {
+        self.run_with(component, permission, stdio, None).await
     }
 
-    /// Like `run`, with the given stdio and the launcher the app may use (if it has `spawn`).
+    /// Like `run`, with the launcher the app may use (if it has `spawn`).
     pub(crate) async fn run_with(
         &self,
         component: &ValidComponent,
         permission: &Permission,
         stdio: Stdio,
-        launcher: Option<Arc<Launcher>>,
+        link: Option<Link>,
     ) -> Result<()> {
         let state = State {
             ctx: permission.to_wasi_ctx(component.kind(), stdio),
             http: WasiHttpCtx::new(),
             hooks: server::NoOutgoingRequests,
             table: ResourceTable::new(),
-            spawner: Spawner::new(permission.may_spawn(), launcher),
+            spawner: Spawner::new(permission.may_spawn(), link),
         };
         let mut store = Store::new(&self.engine, state);
-        // A guest that computes without calling the host would never let the host stop it: at each
-        // epoch it gives control back to the executor, where dropping the future ends it.
-        store.set_epoch_deadline(1);
-        store.epoch_deadline_async_yield_and_update(1);
+        self.set_epoch_deadline(&mut store);
         let kind = component.kind();
         let component = component.component();
         match kind {
@@ -155,6 +154,19 @@ impl Executor {
                     .unwrap_or_else(|_| Self::DEFAULT_HTTP_ADDR.into());
                 server::serve(&mut store, service, &addr).await
             }
+        }
+    }
+
+    /// The engine checks epochs, so every store needs a deadline: the default one is "already
+    /// over" and would trap the guest at once. With the clock, a guest that computes without
+    /// calling the host gives control back to the executor at each epoch, where dropping the
+    /// future ends it. Without it, the epoch never moves: the deadline is out of reach.
+    fn set_epoch_deadline(&self, store: &mut Store<State>) {
+        if self.ticker.is_some() {
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_async_yield_and_update(1);
+        } else {
+            store.set_epoch_deadline(u64::MAX);
         }
     }
 }

@@ -27,7 +27,7 @@ def parse_steps(raw):
         if action not in ACTIONS:
             print(f"serial-chat: unknown step {step!r}", file=sys.stderr)
             return None
-        if action == "ctrl" and not (len(text) == 1 and text.isalpha()):
+        if action == "ctrl" and not (len(text) == 1 and text.isascii() and text.isalpha()):
             print(f"serial-chat: ctrl needs one letter: {step!r}", file=sys.stderr)
             return None
     return steps

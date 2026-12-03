@@ -10,6 +10,8 @@ source "$(dirname "$0")/../scripts/lib.sh"
 require_docker
 
 CWASM_TARGET=${CWASM_TARGET:-native}
+# The apps the shell can start (APP=shell packs each as /apps/<name>.cwasm).
+readonly shell_children=(hello line-echo spin)
 case "$CWASM_TARGET" in
 native | pulley) ;;
 *)
@@ -51,10 +53,10 @@ if [ "$INIT" = runtime ]; then
         # The apps the shell can start: /apps/<name>.cwasm with an (empty: no capabilities) .caps.
         rm -rf "$root/build/apps"
         mkdir -p "$root/build/apps"
-        for child in hello line-echo spin; do
+        for child in "${shell_children[@]}"; do
             build_app "$child" "$root/build/apps/$child.cwasm"
             : >"$root/build/apps/$child.caps"
-            extra_files+=("apps/$child.cwasm=build/apps/$child.cwasm" "apps/$child.caps=build/apps/$child.caps")
+            extra_files+=("apps/$child.cwasm::build/apps/$child.cwasm" "apps/$child.caps::build/apps/$child.caps")
         done
     fi
 fi

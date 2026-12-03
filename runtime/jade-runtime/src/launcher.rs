@@ -16,17 +16,22 @@ use crate::valid_cwasm::ValidCwasm;
 /// Loads the `.cwasm` at `path`, then runs it as a command or serves it as an HTTP service.
 pub async fn run(path: &str) -> Result<()> {
     let cwasm = ValidCwasm::read(path)?;
-    let executor = Executor::new()?;
-    let component = executor.load(cwasm)?;
     let permission = Permission::load(path);
+    let executor = Executor::new()?;
     if !permission.may_spawn() {
-        return executor.run(&component, &permission).await;
+        let component = executor.load(cwasm)?;
+        return executor.run(&component, &permission, Stdio::Inherit).await;
     }
-    let launcher = Arc::new(Launcher {
+    // Only a launcher interrupts apps, so only here the epoch clock runs.
+    let executor = executor.with_ticker()?;
+    let component = executor.load(cwasm)?;
+    let (console, _terminal) = Console::start()?;
+    let launcher = Arc::new(Launcher::new(
         executor,
-        catalog: AppCatalog::scan(Path::new(&apps_dir())),
-        console: Console::start()?,
-    });
+        AppCatalog::scan(Path::new(&apps_dir())),
+        console,
+    ));
+    // `_terminal` outlives the shell: the terminal gets its settings back when it returns.
     launcher.run_foreground(&component, &permission, path).await
 }
 
@@ -42,6 +47,54 @@ pub(crate) enum Outcome {
     Interrupted,
 }
 
+/// Why a child app was not started.
+pub(crate) enum LaunchError {
+    Catalog(CatalogError),
+    /// Apps that may spawn are already nested `Link::MAX_DEPTH` deep.
+    TooDeep,
+}
+
+impl From<CatalogError> for LaunchError {
+    fn from(error: CatalogError) -> Self {
+        Self::Catalog(error)
+    }
+}
+
+/// A launcher, as seen from one running app: how deep that app is nested (the shell is 0, an app
+/// it starts is 1, and so on). Bounded, so that apps that may spawn cannot start each other
+/// without end.
+#[derive(Clone)]
+pub(crate) struct Link {
+    launcher: Arc<Launcher>,
+    depth: usize,
+}
+
+impl Link {
+    /// The deepest an app may be nested. `run` from an app this deep is `too-deep`.
+    pub(crate) const MAX_DEPTH: usize = 4;
+
+    pub(crate) fn new(launcher: Arc<Launcher>, depth: usize) -> Self {
+        Self { launcher, depth }
+    }
+
+    pub(crate) fn app_names(&self) -> Vec<String> {
+        self.launcher.app_names()
+    }
+
+    /// Runs the catalog app `name`, one level deeper than the caller.
+    pub(crate) async fn run_app(
+        &self,
+        name: &str,
+        args: Vec<String>,
+    ) -> Result<Outcome, LaunchError> {
+        if self.depth >= Self::MAX_DEPTH {
+            return Err(LaunchError::TooDeep);
+        }
+        let child = Self::new(self.launcher.clone(), self.depth + 1);
+        Ok(self.launcher.run_app(name, args, child).await?)
+    }
+}
+
 /// Starts apps from the catalog, one in the foreground at a time.
 pub(crate) struct Launcher {
     executor: Executor,
@@ -50,6 +103,14 @@ pub(crate) struct Launcher {
 }
 
 impl Launcher {
+    pub(crate) fn new(executor: Executor, catalog: AppCatalog, console: Arc<Console>) -> Self {
+        Self {
+            executor,
+            catalog,
+            console,
+        }
+    }
+
     pub(crate) fn app_names(&self) -> Vec<String> {
         self.catalog.names()
     }
@@ -67,17 +128,25 @@ impl Launcher {
             args: vec![name.to_owned()],
         };
         self.executor
-            .run_with(component, permission, stdio, Some(self.clone()))
+            .run_with(
+                component,
+                permission,
+                stdio,
+                Some(Link::new(self.clone(), 0)),
+            )
             .await
     }
 
     /// Runs the catalog app `name` in the foreground until it ends or the user presses Ctrl-C.
-    pub(crate) async fn run_app(
-        self: &Arc<Self>,
+    /// `link` is what the app gets if it may spawn itself.
+    async fn run_app(
+        &self,
         name: &str,
         args: Vec<String>,
+        link: Link,
     ) -> Result<Outcome, CatalogError> {
-        let (cwasm, permission) = self.catalog.read(name)?;
+        let app = self.catalog.find(name)?;
+        let (cwasm, permission) = self.catalog.read(app)?;
         let component = self
             .executor
             .load(cwasm)
@@ -91,7 +160,7 @@ impl Launcher {
         };
         let run = self
             .executor
-            .run_with(&component, &permission, stdio, Some(self.clone()));
+            .run_with(&component, &permission, stdio, Some(link));
         // Losing the race drops `run`, which ends the guest.
         Ok(tokio::select! {
             result = run => match result {

@@ -8,6 +8,10 @@ interface launcher {
     not-found,
     /// The app failed validation (.cwasm, WASI 0.3, command).
     invalid,
+    /// The caller already has a `run` call in progress.
+    busy,
+    /// Apps that may spawn are nested too deep (at most 4 below the shell).
+    too-deep,
   }
 
   /// How a child app ended.

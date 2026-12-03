@@ -81,6 +81,8 @@ fn report(name: &str, result: Result<ExitStatus, ErrorCode>) -> Option<String> {
         Err(ErrorCode::Denied) => Some(format!("shell: {name}: not allowed to start apps\n")),
         Err(ErrorCode::NotFound) => Some(format!("shell: {name}: not found\n")),
         Err(ErrorCode::Invalid) => Some(format!("shell: {name}: not a valid app\n")),
+        Err(ErrorCode::Busy) => Some(format!("shell: {name}: another app is running\n")),
+        Err(ErrorCode::TooDeep) => Some(format!("shell: {name}: apps are nested too deep\n")),
     }
 }
 

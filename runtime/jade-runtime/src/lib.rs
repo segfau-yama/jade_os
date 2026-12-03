@@ -11,6 +11,7 @@ mod launcher;
 pub mod permission;
 mod process;
 mod server;
+mod ticker;
 pub mod valid_component;
 pub mod valid_cwasm;
 
