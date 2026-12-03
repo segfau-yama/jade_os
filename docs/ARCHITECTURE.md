@@ -151,7 +151,7 @@ flowchart LR
 
 ## 5. CUI（C1 実装済み、C2 以降は計画中）
 
-アプリの起動方法（シェルがホストに頼む独自の WIT か、ランタイム内蔵のランチャか）は C2 で決める。実線は実装済み（C1。`apps/line-echo` で確認。docs/CONSOLE.md）、点線は計画中。
+アプリの起動方法は、シェルが独自の WIT `jade:process` でホストに頼む方式に決めた（C2 の設計は docs/SHELL.md）。実線は実装済み（C1。`apps/line-echo` で確認。docs/CONSOLE.md）、点線は計画中。
 
 ```mermaid
 flowchart LR
@@ -159,7 +159,7 @@ flowchart LR
     stdin -.-> sh["shell（WASI 0.3）"]
     sh -.-> stdout["wasi:cli/stdout"]
     stdout --> term
-    sh -.->|"アプリの起動を依頼（C2 で設計）"| rt["jade-runtime"]
+    sh -.->|"jade:process/launcher.run（C2）"| rt["jade-runtime"]
     rt -.->|"権限付きで起動"| app["CUI アプリ"]
     app -.-> stdout
 ```
