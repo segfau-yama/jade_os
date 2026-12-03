@@ -7,6 +7,8 @@ source "$root/versions.env"
 dev_image=asterinas/dev:$DEV_IMAGE_TAG
 # Patched copy of kernel/asterinas that is built (see scripts/kernel-patches.sh).
 kernel_src_rel=build/asterinas-src
+# Where the repository is mounted inside the dev container.
+readonly container_root=/root/jade_os
 
 # Boot method: "pvh" (default; -kernel build/kernel.elf) or "uefi" (OVMF + Linux EFI handover bzImage,
 # GOP framebuffer; docs/UEFI_FB.md).
@@ -77,16 +79,16 @@ require_docker() {
 }
 
 # docker run options: repo mount, plus proxy settings and CA bundle (if any).
-docker_opts=(--rm -v "$root:/root/jade_os")
+docker_opts=(--rm -v "$root:$container_root")
 if [ -n "${HTTPS_PROXY:-}" ]; then
     docker_opts+=(--network host -e HTTPS_PROXY -e NO_PROXY
         -e SSL_CERT_FILE=/ca.crt -e CARGO_HTTP_CAINFO=/ca.crt
         -v "${SSL_CERT_FILE:-/root/.ccr/ca-bundle.crt}:/ca.crt:ro")
 fi
 
-# Serial console (guest ttyS0): QEMU's stdout. scripts/test.sh replaces it by a unix socket when the
+# Serial console (guest ttyS0): QEMU's stdout. scripts/test.sh uses a unix socket instead when the
 # test has to type into the console (APP=line-echo). Callers append it to qemu_cmd.
-serial_opts=(-serial stdio)
+readonly serial_opts=(-serial stdio)
 
 # QEMU command line (to run inside the dev container), without serial_opts. Uses KVM when available.
 # Host ports 7000 (tcp-echo) and 8080 (web-api) are forwarded to guest ports 7 and 80;
@@ -108,15 +110,15 @@ fi
 qemu_cmd+=(-m "${QEMU_MEM:-1G}" -smp 1 --no-reboot -display none -monitor none)
 if [ "$BOOT" = uefi ]; then
     # OVMF boots the EFI-handover bzImage; its GOP framebuffer comes from the std VGA (bochs) device.
-    qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std -kernel /root/jade_os/build/kernel.bzimage)
+    qemu_cmd+=(-bios /root/ovmf/release/OVMF.fd -vga std -kernel "$container_root/build/kernel.bzimage")
 else
-    qemu_cmd+=(-kernel /root/jade_os/build/kernel.elf)
+    qemu_cmd+=(-kernel "$container_root/build/kernel.elf")
 fi
 # QMP (screendump, input-send-event) is a unix socket in the mounted build/ directory.
 # Input uses QEMU's default PS/2 keyboard and mouse (i8042); see docs/INPUT.md.
 qemu_cmd+=(
-    -qmp unix:/root/jade_os/build/qmp.sock,server=on,wait=off
-    -initrd /root/jade_os/build/initramfs.cpio.gz
+    -qmp "unix:$container_root/build/qmp.sock,server=on,wait=off"
+    -initrd "$container_root/build/initramfs.cpio.gz"
     -append "earlycon console=ttyS0 loglevel=${KERNEL_LOGLEVEL:-warn}"
     -netdev "user,id=net0,hostfwd=tcp:$fwd_addr:7000-:7,hostfwd=tcp:$fwd_addr:8080-:80"
     -device virtio-net-pci,netdev=net0,disable-legacy=on,disable-modern=off)

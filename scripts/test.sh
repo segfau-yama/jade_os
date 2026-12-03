@@ -8,7 +8,8 @@
 #   INIT=input: after "input-probe: ready", sends key 'a' and a relative mouse move + left click over QMP
 #               (scripts/input-send.py) and checks the evdev events on the serial console (docs/INPUT.md)
 #   INIT=runtime APP=line-echo: the serial console is a unix socket (build/serial.sock); scripts/serial-chat.py types
-#            "hello jade" and "quit" and checks the replies (docs/CONSOLE.md). Serial log: build/logs/*-serial.log
+#            "hello jade" and "quit" and checks the replies (docs/CONSOLE.md). Serial log: build/logs/*-serial.log,
+#            serial-chat's error output: build/logs/*-chat.log
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
 # Env:   EXPECT, TIMEOUT (defaults: per-INIT string and timeout). Log: build/logs/.
@@ -22,7 +23,35 @@ timeout=${2:-${TIMEOUT:-$default_timeout}}
 mkdir -p "$root/build/logs"
 log=$root/build/logs/test-$(date +%Y%m%d-%H%M%S).log
 name=jade-os-test-$$
-failure_log=$log # what to show when the test fails
+serial_sock=$root/build/serial.sock
+serial_log=${log%.log}-serial.log # the guest output when the serial console is a socket
+chat_log=${log%.log}-chat.log     # why serial-chat failed
+chat_failed=70 # exit status of a check that must not be retried
+readonly name serial_sock serial_log chat_log chat_failed
+
+# The serial console is a socket for line-echo: the test types into it. QEMU then logs what the guest
+# prints (its own stdout stays empty) and holds the guest until the client connects (wait=on), so the
+# banner is never missed.
+case "$INIT:$APP" in
+runtime:line-echo)
+    readonly failure_log=$serial_log # what to show when the test fails
+    readonly serial=(-chardev
+        "socket,id=ser0,path=$container_root/build/serial.sock,server=on,wait=on,logfile=$container_root/build/logs/${serial_log##*/}"
+        -serial chardev:ser0)
+    ;;
+*)
+    readonly failure_log=$log
+    readonly serial=("${serial_opts[@]}")
+    ;;
+esac
+
+# Prints why the test failed, stops QEMU (the EXIT trap) and exits 1.
+fail() {
+    echo "FAIL: $1" >&2
+    [ ! -s "$chat_log" ] || cat "$chat_log" >&2
+    tail -n 20 "$failure_log" >&2
+    exit 1
+}
 
 # Succeeds when the guest answers on 127.0.0.1:7000 with exactly what was sent.
 check_tcp_echo() (
@@ -44,7 +73,7 @@ check_web_api() {
 # Succeeds when fb-demo reported drawing and the QEMU screenshot shows the pattern.
 check_fb() {
     check_serial &&
-        "$root/scripts/fb-check.py" "$root/build/qmp.sock" /root/jade_os/build/screenshot.ppm \
+        "$root/scripts/fb-check.py" "$root/build/qmp.sock" "$container_root/build/screenshot.ppm" \
             "$root/build/screenshot.ppm"
 }
 
@@ -66,16 +95,19 @@ check_input() {
 }
 
 # Types into the serial console (once: the guest consumed the input, a retry would wait for output
-# that never comes) and succeeds when the app answered. On failure the QEMU is killed, which ends the wait.
-line_echo_chat_failed=
+# that never comes). Succeeds when the app answered and then stayed silent after "quit" (jade-runtime
+# parks as PID 1 without a message, so "the app ended" cannot be seen directly). Returns 1 while the
+# socket is not there yet, $chat_failed when the chat failed (a retry cannot work).
 check_line_echo() {
-    [ -z "$line_echo_chat_failed" ] || return 1
-    "$root/scripts/serial-chat.py" "$root/build/serial.sock" "$timeout" \
+    local status=0
+    "$root/scripts/serial-chat.py" "$serial_sock" "$timeout" \
         'expect:line-echo: stdin is a terminal' 'send:hello jade' 'expect:echo: hello jade' \
-        'send:quit' 'expect:line-echo: bye' && return 0
-    line_echo_chat_failed=1
-    docker kill "$name" >/dev/null 2>&1 || true
-    return 1
+        'send:quit' 'expect:line-echo: bye' 'send:again' 'absent:echo: again' 2>>"$chat_log" || status=$?
+    case $status in
+    0) return 0 ;;
+    3) return 1 ;;
+    *) return "$chat_failed" ;;
+    esac
 }
 
 check_serial() { grep -qF -- "$expect" "$log"; }
@@ -83,38 +115,32 @@ check_serial() { grep -qF -- "$expect" "$log"; }
 case "$INIT:$APP" in
 runtime:tcp-echo) check=check_tcp_echo what="TCP echo on 127.0.0.1:7000" ;;
 runtime:web-api) check=check_web_api what="web-api on 127.0.0.1:8080" ;;
-runtime:line-echo)
-    check=check_line_echo what="typing into the serial console"
-    # The serial console is a socket, so QEMU logs what the guest prints (its own stdout stays empty).
-    failure_log=${log%.log}-serial.log
-    serial_opts=(-chardev
-        "socket,id=ser0,path=/root/jade_os/build/serial.sock,server=on,wait=off,logfile=/root/jade_os/build/logs/${failure_log##*/}"
-        -serial chardev:ser0)
-    ;;
+runtime:line-echo) check=check_line_echo what="typing into the serial console" ;;
 fb:*) check=check_fb what="screenshot of the fb-demo pattern" ;;
 input:*) check=check_input what="input events sent over QMP" ;;
 *) check=check_serial what="serial output: $expect" ;;
 esac
 
-rm -f "$root/build/serial.sock" "$root/build/qmp.sock" "$root/build/screenshot.ppm" "$root/build/screenshot.png"
+rm -f "$serial_sock" "$root/build/qmp.sock" "$root/build/screenshot.ppm" "$root/build/screenshot.png"
 docker run --name "$name" "${docker_opts[@]}" "${qemu_docker_opts[@]}" "$dev_image" \
-    "${qemu_cmd[@]}" "${serial_opts[@]}" >"$log" 2>&1 </dev/null &
+    "${qemu_cmd[@]}" "${serial[@]}" >"$log" 2>&1 </dev/null &
 trap 'docker kill "$name" >/dev/null 2>&1 || true; wait 2>/dev/null || true' EXIT
 
 echo "waiting up to ${timeout}s for: $what (log: $log)"
 deadline=$((SECONDS + timeout))
 while [ "$SECONDS" -lt "$deadline" ]; do
-    if "$check" 2>/dev/null; then
+    status=0
+    "$check" 2>/dev/null || status=$?
+    case $status in
+    0)
         echo "PASS"
         exit 0
-    fi
+        ;;
+    "$chat_failed") fail "the check failed for good: $what" ;;
+    esac
     if ! kill -0 $! 2>/dev/null; then
-        echo "FAIL: QEMU exited before the expected output appeared" >&2
-        tail -n 20 "$failure_log" >&2
-        exit 1
+        fail "QEMU exited before the expected output appeared"
     fi
     sleep 1
 done
-echo "FAIL: timeout after ${timeout}s" >&2
-tail -n 20 "$failure_log" >&2
-exit 1
+fail "timeout after ${timeout}s"

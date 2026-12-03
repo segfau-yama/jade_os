@@ -22,7 +22,7 @@ QEMU のシリアル端末から入力した文字列が、PID 1 の `jade-runti
 | 行の渡し方 | canonical: 改行が来るまで読み手に渡さない。`read` は 1 行（改行まで）ずつ返す | ソース、実測 |
 | 行編集 | Backspace（0x7f）、Ctrl-U（行の消去）はカーネルが行う。Backspace のエコーは `\x08` だけで、画面上の文字は消えない（`\b \b` ではない） | 実測 |
 | Ctrl-C | ISIG によりカーネルが SIGINT を送り、未読の入力を捨て、`^C` をエコーする。`^C` 自体はアプリに届かない。PID 1 の `jade-runtime` は終了せず、続きの入力（`tial`）を受け取り続けた | 実測。SIGINT がプロセスに実際に届いたか（無視されたか）は未確認 |
-| Ctrl-D | VEOF として扱い、`^D` をエコーする。空行での Ctrl-D は read の戻り値 0（EOF）になるはず | ソース。アプリが EOF で終わることまでは未確認 |
+| Ctrl-D | VEOF として扱い、`^D` をエコーする。空行での Ctrl-D は read の戻り値 0（EOF）になるはず。line-echo は EOF で `line-echo: eof` を出して終わる実装 | ソース。ゲスト上で EOF まで動かしたことは未確認 |
 | termios の ioctl | TCGETS / TCSETS / TCSETSW / TCSETSF、TCGETS2 系、TIOCGWINSZ / TIOCSWINSZ がある（`ioctl_defs.rs`） | ソース。`isatty`（TCGETS）が成功することは実測 |
 | VTIME（非 0） | 未対応（警告を出す） | ソース |
 | 満杯 | 入力バッファが一杯だと文字を捨てる（EAGAIN） | ソース |
@@ -48,11 +48,23 @@ QEMU のシリアル端末から入力した文字列が、PID 1 の `jade-runti
 ## 5. テスト方式
 | 項目 | 内容 |
 | :-- | :-- |
-| 経路 | ホスト（`scripts/serial-chat.py`）→ unix ソケット `build/serial.sock`（QEMU の chardev、`server=on,wait=off`）→ ゲストの ttyS0 → `/dev/console` → jade-runtime → line-echo |
-| 手順 | 起動出力（`line-echo: stdin is a terminal`）を待つ → `hello jade` と Enter（CR）を送る → `echo: hello jade` を待つ → `quit` を送る → `line-echo: bye` を待つ |
-| ログ | QEMU の chardev の `logfile` が、ゲストの出力を `build/logs/test-*-serial.log` に残す。他のテストの `build/logs/test-*.log` と同じ場所 |
-| 他のテストへの影響 | 他のテストは今までどおり `-serial stdio`（QEMU の標準出力をログへ）。`scripts/lib.sh` の `serial_opts` で切り替え、`scripts/test.sh` が `APP=line-echo` のときだけソケットにする。`make run` は常に `stdio` |
-| 注意 | ソケットにつなぐ前のゲスト出力は QEMU が捨てる（`serial-chat.py` は QEMU の起動直後から接続を試す）。入力は 1 回だけ送る（失敗時は QEMU を止めて待たずに失敗にする） |
+| 経路 | ホスト（`scripts/serial-chat.py`）→ unix ソケット `build/serial.sock`（QEMU の chardev、`server=on,wait=on`）→ ゲストの ttyS0 → `/dev/console` → jade-runtime → line-echo |
+| 手順 | 起動出力（`line-echo: stdin is a terminal`）を待つ → `hello jade` と Enter（CR）を送る → `echo: hello jade` を待つ → `quit` を送る → `line-echo: bye` を待つ → `again` を送り、`echo: again` が 3 秒間出ないことを確認する |
+| 接続方式 | `wait=on`: クライアントが接続するまで QEMU はゲストを起動しない。接続前のゲスト出力（バナー）を取り逃して偽の FAIL になることがない。`wait=off` だと、接続前の出力を QEMU が捨てる |
+| ログ | QEMU の chardev の `logfile` が、ゲストの出力を `build/logs/test-*-serial.log` に残す。`serial-chat.py` のエラー出力は `build/logs/test-*-chat.log`。他のテストの `build/logs/test-*.log` と同じ場所 |
+| 失敗時 | `serial-chat.py` は引数のステップを最初に全件検証し、失敗したステップ（番号、種類、文字列）を標準エラーに出す。`test.sh` はそれを `*-chat.log` に残し、FAIL のときに表示する（続けて `*-serial.log` の末尾 20 行）。ソケットに接続できない（終了コード 3）間は 1 秒ごとにやり直す（接続の待ちは 1 回 2 秒まで）。QEMU が死んでいれば、次のループの `kill -0` で FAIL になる。接続後の失敗は、入力がゲストに消費済みでやり直せないので、すぐ QEMU を止めて FAIL にする |
+| quit 後の終了 | アプリが本当に終了したことは、直接は確認できない（`jade-runtime` は PID 1 のため、アプリの終了後も何も出さずに待つ。`runtime/` は変更していない）。代わりに、`quit` 後に送った入力に応答しない（`echo: again` が出ない）ことを確認する。プロセスの終了そのものは未検証 |
+| 他のテストへの影響 | 他のテストは今までどおり `-serial stdio`（QEMU の標準出力をログへ）。`scripts/lib.sh` の `serial_opts`（readonly）はそのままで、`scripts/test.sh` が `APP=line-echo` のときだけソケットの設定を使う。`make run` は常に `stdio` |
+| 注意 | 入力は 1 回だけ送る（失敗時は QEMU を止めて待たずに失敗にする） |
+
+## 5.1 line-echo の入力の扱い
+| 項目 | 内容 |
+| :-- | :-- |
+| 行の処理 | 純粋関数 `feed(pending, chunk)` が、完成した行への返答と、未完成の残りを返す。可変なのは未完成の行を持つ入出力のバッファ（`session` の `pending`）だけ |
+| 上限 | 改行なしの残りが 4096 バイト（`MAX_LINE`）に達したら、そこで行として切って返答する（バッファは無制限に伸びない） |
+| EOF | 改行なしの残りがあれば最後の行として処理し、`line-echo: eof` を出して終わる |
+| 読み取りエラー | stdin のストリームが閉じたあと、結果の future がエラーなら `line-echo: stdin read error` を出す |
+| 未検証 | EOF と読み取りエラーの経路は、ゲスト上では実行していない（テストは quit の経路のみ。上限と EOF の単体テストもない） |
 
 ## 6. C2（シェル）への示唆
 | 論点 | 示唆 | 根拠 |
