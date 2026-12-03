@@ -7,7 +7,7 @@
 - UI: CUI（文字の入出力）。標準の `wasi:cli`（stdin、stdout、terminal）を使う。GPU と GUI は扱わない
 - 実行環境は QEMU（x86_64）。実機対応は後回し
 
-計画の詳細は [docs/PLAN.md](docs/PLAN.md)、設計判断は [docs/DECISIONS.md](docs/DECISIONS.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。GPU と GUI の調査（docs/GPU_*.md、docs/UI_ABI.md、docs/UEFI_FB.md、docs/INPUT.md）は記録として残している。
+全体像は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（mermaid の図）、コーディング規約は [docs/CODING_GUIDELINES.md](docs/CODING_GUIDELINES.md)、計画の詳細は [docs/PLAN.md](docs/PLAN.md)、設計判断は [docs/DECISIONS.md](docs/DECISIONS.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。GPU と GUI の調査（docs/GPU_*.md、docs/UI_ABI.md、docs/UEFI_FB.md、docs/INPUT.md）は記録として残している。
 
 ## ビルドと起動
 前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき app のビルドに使用）。バージョンは [versions.env](versions.env) で固定。
