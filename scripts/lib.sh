@@ -19,10 +19,8 @@ pvh | uefi) ;;
     ;;
 esac
 
-# Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime), "drm" (image/drm-probe,
-# DRM uAPI baseline; G2), "fb" (image/fb-demo, draws a test pattern via KMS), "input" (image/input-probe,
-# prints /dev/input events) or "mesa"
-# (busybox + Mesa lavapipe rootfs, image/mesa; GPU investigation G1).
+# Which /init: "hello" (image/hello), "runtime" (runtime/jade-runtime), "fb" (image/fb-demo, draws a
+# test pattern via KMS) or "input" (image/input-probe, prints /dev/input events).
 default_timeout=300
 INIT=${INIT:-hello}
 case "$INIT" in
@@ -36,11 +34,6 @@ runtime)
     init_bin=$root/runtime/target/x86_64-unknown-linux-musl/release/jade-runtime
     default_expect='Hello, WASI 0.3!'
     ;;
-drm)
-    init_manifest=$root/image/drm-probe/Cargo.toml
-    init_bin=$root/image/drm-probe/target/x86_64-unknown-linux-musl/release/drm-probe
-    default_expect='drm-probe: done'
-    ;;
 fb)
     init_manifest=$root/image/fb-demo/Cargo.toml
     init_bin=$root/image/fb-demo/target/x86_64-unknown-linux-musl/release/fb-demo
@@ -51,14 +44,8 @@ input)
     init_bin=$root/image/input-probe/target/x86_64-unknown-linux-musl/release/input-probe
     default_expect='input-probe: done'
     ;;
-mesa)
-    init_manifest=
-    init_bin=$root/build/mesa/rootfs
-    default_expect='llvmpipe'
-    default_timeout=1800
-    ;;
 *)
-    echo "error: INIT must be 'hello', 'runtime', 'drm', 'fb', 'input' or 'mesa' (got '$INIT')" >&2
+    echo "error: INIT must be 'hello', 'runtime', 'fb' or 'input' (got '$INIT')" >&2
     exit 2
     ;;
 esac

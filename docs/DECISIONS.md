@@ -132,4 +132,4 @@
 - 置き換わる決定（経緯の記録として残す）: ADR-007（GPU の最終目標）、ADR-013（GPU 対応を優先）、ADR-016（GUI を CPU 描画で）、ADR-017（jade:ui）、ADR-018（BUI）、ADR-019（Rust 製の UI ライブラリ）。docs/G2_PLAN.md、docs/GPU_*.md、docs/UI_ABI.md、wit/jade-ui/ は記録として残す。
 - 引き続き有効: ADR-001（Asterinas）、ADR-003（起動）、ADR-004〜006、ADR-008〜012、ADR-014、ADR-015。
 - 残す成果: jade-runtime と WASI のアプリ、AOT、権限、テスト基盤、カーネルパッチの仕組み、UEFI 起動（BOOT=uefi）、入力の確認（INIT=input）。フレームバッファと入力は、実機の CUI（C5）で使う。
-- 未決: GPU と GUI の検証用のコード（image/fb-demo、image/drm-probe、image/mesa、INIT=fb、INIT=drm、INIT=mesa）を残すか消すか。git stash の glibc の検証（不要になった）を破棄するか。
+- 整理（2026-12-03、ユーザーの決定）: GPU と GUI の検証用のコード（image/drm-probe と INIT=drm、image/mesa と INIT=mesa）を削除した。image/fb-demo と INIT=fb（C5 で画面に文字を描く土台）、image/input-probe と INIT=input（C5 のキーボード）、BOOT=uefi は残す。git stash の glibc の検証は破棄した。docs/ の調査記録（GPU_G1.md など）に出てくる INIT=drm と INIT=mesa は当時の記録で、今は使えない。

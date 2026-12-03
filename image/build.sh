@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot; BOOT=uefi: build/kernel.bzimage, Linux EFI handover boot) and build/initramfs.cpio.gz
-# (static musl binary selected by INIT=hello|runtime as /init, or the INIT=mesa rootfs directory; with INIT=runtime the
+# (static musl binary selected by INIT=hello|runtime|fb|input as /init; with INIT=runtime the
 # component apps/$APP, APP=hello|tcp-echo|web-api|line-echo, is precompiled by runtime/jade-precompile and packed as
 # /app.cwasm; CWASM_TARGET=native (default)|pulley selects the code target and must match the runtime build).
 # Requires docker and the rust target x86_64-unknown-linux-musl on the host.
@@ -20,9 +20,7 @@ esac
 
 mkdir -p "$root/build"
 "$root/scripts/kernel-patches.sh" prepare
-if [ "$INIT" = mesa ]; then
-    "$root/image/mesa/rootfs.sh"
-elif [ "$INIT" = runtime ]; then
+if [ "$INIT" = runtime ]; then
     # -p keeps Cranelift (needed only by jade-precompile) out of the runtime's feature set.
     runtime_features=()
     [ "$CWASM_TARGET" = native ] || runtime_features+=(--features pulley)
@@ -59,8 +57,6 @@ docker run "${docker_opts[@]}" \
     export PATH=$CARGO_INSTALL_ROOT/bin:$PATH
     cd /root/jade_os
     image/mkinitramfs.sh "$INIT_BIN" build/initramfs.cpio.gz $EXTRA_FILES
-    # INIT=mesa only repacks the initramfs (the ~100 MB image is passed with -initrd).
-    [ "$INIT" != mesa ] || [ ! -f build/kernel.elf ] || exit 0
     cd kernel/asterinas
     command -v cargo-osdk >/dev/null || make install_osdk
     cd kernel
