@@ -6,7 +6,7 @@
 | 段階 | 内容 | 完了条件 |
 | :-- | :-- | :-- |
 | C1 | 端末の入出力 | シリアル端末からの入力が、`jade-runtime` 経由でアプリの stdin（`wasi:cli/stdin`）に届く。`wasi:cli/terminal-*` の扱いを決める。`scripts/test.sh` がシリアルに文字を送って応答を検査する |
-| C2 | シェル | WASI 0.3 のシェル（行の入力、コマンドの実行）。アプリの起動方法（シェルがホストにアプリの起動を頼む独自の WIT か、ランタイム内蔵のランチャか）を設計して決める |
+| C2 | シェル | WASI 0.3 のシェル（`jade> `、`help`、`apps`、`exit`）。アプリの起動は独自の WIT `jade:process` でホストに頼む。stdin はホストの `Console` が単独で読み、Ctrl-C で前面のアプリを中断する（docs/SHELL.md、ADR-021） |
 | C3 | アプリの充実 | 自作の CUI アプリ（ファイル、ネットワーク、時計など）。必要な権限を `/app.caps` で与える |
 | C4 | カーネルの削減 | ランタイムが使う機能（docs/KERNEL_TRIM.md の計測では約 34 種の syscall）に向けて、Asterinas の不要な機能を外す。削減ごとに全テストを回帰として回す |
 | C5 | 実機 | 実機（UEFI）での起動と、キーボードと画面での CUI（フレームバッファに文字を描く。docs/UEFI_FB.md と docs/INPUT.md の成果を使う） |

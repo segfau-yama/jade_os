@@ -98,6 +98,13 @@ fn non_wasi_import_is_ignored() {
 }
 
 #[test]
+fn launcher_import_is_accepted() {
+    let imports = ["wasi:cli/stdout@0.3.2", "jade:process/launcher@0.1.0"];
+    let component = load(&imports, Some("wasi:cli/run@0.3.2")).unwrap();
+    assert_eq!(component.kind(), Kind::Command);
+}
+
+#[test]
 fn missing_export_is_rejected() {
     let error = load(&[], None).err().expect("must fail");
     assert!(error.contains("no `wasi:cli/run@0.3.x`"), "{error}");

@@ -1,0 +1,11 @@
+// Subset of wasi:cli@0.3.2 (wasip3 0.10.0+wasi-0.3.2, wit/deps/cli.wit): only `run`.
+// Present so that `wasm-tools component wit` can resolve `export wasi:cli/run` offline.
+// The real package is not vendored; guests and the host use the full WASI 0.3 WIT.
+package wasi:cli@0.3.2;
+
+@since(version = 0.3.0)
+interface run {
+  /// Run the program.
+  @since(version = 0.3.0)
+  run: async func() -> result;
+}

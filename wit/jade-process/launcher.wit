@@ -1,0 +1,28 @@
+/// Starting apps from an app that holds the `spawn` permission (docs/SHELL.md).
+interface launcher {
+  /// Why an app could not be started.
+  enum error-code {
+    /// The caller has no `spawn` permission.
+    denied,
+    /// There is no app with that name.
+    not-found,
+    /// The app failed validation (.cwasm, WASI 0.3, command).
+    invalid,
+  }
+
+  /// How a child app ended.
+  variant exit-status {
+    /// `wasi:cli/run` returned ok.
+    success,
+    /// `wasi:cli/run` returned an error, or the app trapped.
+    failure,
+    /// The user pressed Ctrl-C.
+    interrupted,
+  }
+
+  /// Names of the apps that can be started (`/apps/<name>.cwasm`).
+  apps: func() -> list<string>;
+
+  /// Runs an app in the foreground and waits for it to end. While it runs, terminal input goes to it.
+  run: async func(name: string, args: list<string>) -> result<exit-status, error-code>;
+}

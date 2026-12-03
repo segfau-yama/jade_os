@@ -55,9 +55,9 @@ esac
 # Which app jade-runtime runs when INIT=runtime (packed as /app.cwasm).
 APP=${APP:-hello}
 case "$APP" in
-hello | tcp-echo | web-api | line-echo) ;;
+hello | tcp-echo | web-api | line-echo | shell) ;;
 *)
-    echo "error: APP must be 'hello', 'tcp-echo', 'web-api' or 'line-echo' (got '$APP')" >&2
+    echo "error: APP must be 'hello', 'tcp-echo', 'web-api', 'line-echo' or 'shell' (got '$APP')" >&2
     exit 2
     ;;
 esac

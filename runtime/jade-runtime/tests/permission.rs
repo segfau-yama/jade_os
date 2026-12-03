@@ -76,3 +76,18 @@ fn service_never_gets_sockets_even_with_net() {
         assert!(!permission.allows_socket(Kind::Service, BIND_IP, use_));
     }
 }
+
+#[test]
+fn spawn_only_when_caps_say_so() {
+    assert!(caps("spawn\n").may_spawn());
+    assert!(caps("net\n  spawn  \n").may_spawn());
+    assert!(!caps("").may_spawn());
+    assert!(!caps("spawned\nnet\n").may_spawn());
+    assert!(!Permission::load("/nonexistent/app.cwasm").may_spawn());
+}
+
+#[test]
+fn spawn_does_not_grant_net_and_net_does_not_grant_spawn() {
+    assert!(!can_bind(caps("spawn\n"), Kind::Command));
+    assert!(!caps(NET).may_spawn());
+}

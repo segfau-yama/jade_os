@@ -133,3 +133,11 @@
 - 引き続き有効: ADR-001（Asterinas）、ADR-003（起動）、ADR-004〜006、ADR-008〜012、ADR-014、ADR-015。
 - 残す成果: jade-runtime と WASI のアプリ、AOT、権限、テスト基盤、カーネルパッチの仕組み、UEFI 起動（BOOT=uefi）、入力の確認（INIT=input）。フレームバッファと入力は、実機の CUI（C5）で使う。
 - 整理（2026-12-03、ユーザーの決定）: GPU と GUI の検証用のコード（image/drm-probe と INIT=drm、image/mesa と INIT=mesa）を削除した。image/fb-demo と INIT=fb（C5 で画面に文字を描く土台）、image/input-probe と INIT=input（C5 のキーボード）、BOOT=uefi は残す。git stash の glibc の検証は破棄した。docs/ の調査記録（GPU_G1.md など）に出てくる INIT=drm と INIT=mesa は当時の記録で、今は使えない。
+
+## ADR-021 アプリの起動は jade:process、stdin は Console が単独で読む、Ctrl-C は VEOL と epoch（2026-12-03）
+- 決定: (1) アプリは独自の WIT `jade:process@0.1.0`（`wit/jade-process/`）の `launcher.run` で起動する。呼べるのは `/app.caps` か `/apps/<name>.caps` に `spawn` のあるアプリだけで、無ければ `denied`。名前は英数字と `-` だけ（`AppName`）で、起動時に確定した `/apps/*.cwasm` の一覧にあるものだけを起動する。(2) 端末を読むのはホストの `Console` の 1 スレッドだけで、入力を前面のアプリの `ConsoleStdin` にだけ渡す。(3) Ctrl-C は、カーネルの ISIG を切り `VEOL` を `0x03` にして、canonical モードのまま `0x03` で行を確定させ、`Console` が前面の子アプリの実行 future を捨てて `interrupted` にする。(4) 計算で止まらないアプリも止められるよう、`Config::epoch_interruption` を `jade-engine` に入れ、専用スレッドが 10 ms ごとに epoch を進め、各 `Store` は epoch ごとに executor へ制御を返す。
+- 理由: シェルを普通のアプリのままにし、ホストを汎用の実行器に保てる。読み手が 1 人なら入力の取り合いが起きない。PID 1 へのシグナルに頼らないので、serial-chat から `0x03` を送って決定的にテストできる。canonical のままなので行編集はカーネルに任せられる。
+- 確認: ホスト（Pulley）と QEMU（`INIT=runtime APP=shell make test`）で、`apps`、`hello`、`line-echo` の対話と Ctrl-C、`spin` の Ctrl-C、存在しない名前を検査して PASS。
+- 影響: `.cwasm` は epoch の設定が入ったので全て作り直しになる（ビルドで自動）。epoch の確認が各ループに入るぶん、ゲストはわずかに遅くなる（未測定）。
+- 不採用: 子を OS のプロセスとして fork/exec する案（Asterinas の fork と exec の負荷、`.cwasm` の再読み込み、権限の受け渡しが増える）。ISIG のまま SIGINT を `tokio::signal` で受ける案（PID 1 へのシグナルの扱いが未確認で、テストしにくい）。
+

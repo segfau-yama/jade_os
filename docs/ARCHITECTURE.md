@@ -1,6 +1,6 @@
 # jade_os のアーキテクチャ
 
-CPU + WASI 0.3 + CUI の OS（ADR-020）の全体像。実線は実装済み、点線は計画（docs/PLAN.md §0 の C1〜C5）を表す。
+CPU + WASI 0.3 + CUI の OS（ADR-020）の全体像。実線は実装済み、点線は計画（docs/PLAN.md §0 の C3〜C5）を表す。
 
 ## 1. 全体構成
 
@@ -15,7 +15,7 @@ flowchart TB
         subgraph kernel["Asterinas v0.19.0（Rust 製カーネル、kernel/patches で変更）"]
             tty["tty / シリアル"]
             net["virtio-net + smoltcp（10.0.2.15 固定）"]
-            fs["initramfs（/init, /app.cwasm, /app.caps）"]
+            fs["initramfs（/init, /app.cwasm, /app.caps, /apps/）"]
         end
 
         subgraph user["ユーザー空間（PID 1 のみ）"]
@@ -24,7 +24,7 @@ flowchart TB
                 hello["hello（wasi:cli）"]
                 echo["tcp-echo（wasi:sockets）"]
                 web["web-api（wasi:http）"]
-                shell["shell（C2）"]
+                shell["shell（C2、line-echo、spin も）"]
                 cui["CUI アプリ（C3）"]
             end
         end
@@ -38,7 +38,8 @@ flowchart TB
     runtime --> hello
     runtime --> echo
     runtime --> web
-    runtime -.-> shell
+    runtime --> shell
+    shell -->|"jade:process/launcher"| runtime
     shell -.-> cui
 ```
 
@@ -55,7 +56,8 @@ flowchart LR
     load["Executor::load<br/>deserialize + p3 の検証"]
     comp["ValidComponent<br/>Kind = Command / Service"]
     perm["Permission::load<br/>/app.caps → 権限"]
-    run["Executor::run"]
+    run["Executor::run / run_with"]
+    spawn["Permission に spawn あり<br/>Console::start + Launcher<br/>（シェル。docs/SHELL.md）"]
     cmd["Command<br/>wasi:cli/run を呼ぶ"]
     svc["Service<br/>server::serve（hyper）"]
 
@@ -64,6 +66,7 @@ flowchart LR
     launcher --> exec --> load
     load --> comp --> run
     launcher --> perm --> run
+    perm -->|"spawn"| spawn --> run
     run --> cmd
     run --> svc
 ```
@@ -87,7 +90,9 @@ classDiagram
     }
     class Permission {
         -bool net
+        -bool spawn
         +GUEST_BIND_IP
+        +may_spawn() bool
         +load(app_path) Permission
         +allows_socket(kind, ip, use) bool
         ~to_wasi_ctx(kind) WasiCtx
@@ -101,6 +106,26 @@ classDiagram
         +load(ValidCwasm) Result~ValidComponent~
         +run(ValidComponent, Permission) Result
     }
+    class AppCatalog {
+        -Vec~AppName~ names
+        +scan(dir) AppCatalog
+        +find(name) Result~AppName~
+        +read(name) Result~ValidCwasm, Permission~
+    }
+    class Launcher {
+        -Executor executor
+        -AppCatalog catalog
+        -Console console
+        ~run_app(name, args) Outcome
+    }
+    class Console {
+        -Foreground foreground
+        +start() Console
+        ~attach() ConsoleStdin, Attachment
+    }
+    Launcher --> Executor
+    Launcher --> AppCatalog
+    Launcher --> Console
     Executor ..> ValidCwasm : 消費する
     Executor ..> ValidComponent : 生成する
     ValidComponent --> Kind
@@ -149,17 +174,19 @@ flowchart LR
     kern --> test
 ```
 
-## 5. CUI（C1 実装済み、C2 以降は計画中）
+## 5. CUI（C1、C2 実装済み、C3 以降は計画中）
 
-アプリの起動方法は、シェルが独自の WIT `jade:process` でホストに頼む方式に決めた（C2 の設計は docs/SHELL.md）。実線は実装済み（C1。`apps/line-echo` で確認。docs/CONSOLE.md）、点線は計画中。
+アプリの起動は、シェルが独自の WIT `jade:process` でホストに頼む（C2。docs/SHELL.md、ADR-021）。端末を読むのはホストの `Console` だけで、入力を前面のアプリ 1 つにだけ渡す。Ctrl-C（`0x03`）は前面の子アプリを中断する。点線は計画中。
 
 ```mermaid
 flowchart LR
-    term["シリアル端末 / キーボード（C5）"] --> stdin["wasi:cli/stdin"]
-    stdin -.-> sh["shell（WASI 0.3）"]
-    sh -.-> stdout["wasi:cli/stdout"]
+    term["シリアル端末 / キーボード（C5）"] --> console["Console（読み手 1 スレッド）"]
+    console -->|"前面のアプリへ"| stdin["wasi:cli/stdin"]
+    stdin --> sh["shell（WASI 0.3）"]
+    stdin --> app["CUI アプリ"]
+    sh --> stdout["wasi:cli/stdout"]
+    app --> stdout
     stdout --> term
-    sh -.->|"jade:process/launcher.run（C2）"| rt["jade-runtime"]
-    rt -.->|"権限付きで起動"| app["CUI アプリ"]
-    app -.-> stdout
+    sh -->|"jade:process/launcher.run"| launcher["Launcher（jade-runtime）"]
+    launcher -->|"権限付きで起動、Ctrl-C で中断"| app
 ```

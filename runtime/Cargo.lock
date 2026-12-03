@@ -801,6 +801,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jade-engine",
+ "libc",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",

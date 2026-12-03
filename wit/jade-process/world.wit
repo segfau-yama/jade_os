@@ -1,0 +1,7 @@
+package jade:process@0.1.0;
+
+/// An app that starts other apps, such as the shell.
+world shell {
+  import launcher;
+  export wasi:cli/run@0.3.2;
+}

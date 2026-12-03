@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Talk to the guest serial console over a QEMU unix socket chardev (INIT=runtime APP=line-echo).
+"""Talk to the guest serial console over a QEMU unix socket chardev (INIT=runtime APP=line-echo|shell).
 
 Usage: serial-chat.py <socket> <timeout-seconds> <step>...
 A step is one of
   expect:TEXT  wait until the guest has printed TEXT
   send:TEXT    type TEXT and Enter (a terminal sends CR, which the guest tty turns into LF)
+  ctrl:X       type Ctrl-X (one letter, e.g. ctrl:c sends 0x03), without Enter
   absent:TEXT  fail if the guest prints TEXT within QUIET_SECONDS (checks that nothing answers)
 All steps are validated before connecting. Exit 0 when every step succeeded, 1 when a step failed,
 2 for a bad step, 3 when the socket cannot be reached within CONNECT_SECONDS (the caller may retry:
@@ -16,15 +17,18 @@ import time
 
 CONNECT_SECONDS = 2.0
 QUIET_SECONDS = 3.0
-ACTIONS = ("send", "expect", "absent")
+ACTIONS = ("send", "ctrl", "expect", "absent")
 
 
 def parse_steps(raw):
     """Returns [(action, text)], or None (after reporting) when a step is malformed."""
     steps = [tuple(step.partition(":")[::2]) for step in raw]
-    for step, (action, _) in zip(raw, steps):
+    for step, (action, text) in zip(raw, steps):
         if action not in ACTIONS:
             print(f"serial-chat: unknown step {step!r}", file=sys.stderr)
+            return None
+        if action == "ctrl" and not (len(text) == 1 and text.isalpha()):
+            print(f"serial-chat: ctrl needs one letter: {step!r}", file=sys.stderr)
             return None
     return steps
 
@@ -81,6 +85,8 @@ def run(s, steps, deadline):
         where = f"step {number}/{len(steps)} {action}:{text!r}"
         if action == "send":
             s.sendall(text.encode() + b"\r")
+        elif action == "ctrl":
+            s.sendall(bytes([ord(text.lower()) & 0x1F]))
         elif action == "expect":
             received = expect(s, received, text, deadline)
             if received is None:

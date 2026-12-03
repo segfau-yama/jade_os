@@ -13,6 +13,9 @@ pub enum Target {
 pub fn engine(target: Target) -> Result<Engine> {
     let mut config = Config::new();
     config.wasm_component_model_async(true);
+    // Lets the host interrupt a guest that never yields (Ctrl-C on an endless loop). Part of the
+    // configuration a `.cwasm` is checked against, so jade-precompile gets it from here too.
+    config.epoch_interruption(true);
     // Always an explicit target: it disables host CPU feature detection, so the code is baseline
     // x86_64 and loads on any CPU (the build host may have AVX-VNNI etc. that QEMU or the
     // deployment machine lacks). jade_os is x86_64 musl, hence the musl triple.

@@ -1,6 +1,6 @@
 # C2 シェルの設計
 
-状態: 設計（未実装）。決定事項はユーザーの回答（2026-12-03）に基づく。推測や未確認の点は明記する。
+状態: 実装済み（2026-12-03）。決定事項はユーザーの回答（2026-12-03）に基づく。設計から変えた点は §9、未確認の点は §8。
 
 ## 1. 決定事項
 | 項目 | 決定 | 理由 |
@@ -30,7 +30,7 @@ flowchart LR
 
 子アプリは、同じ `jade-runtime` のプロセスの中で、別の `Store`（別のインスタンス、別の権限）として動く。OS のプロセスは増やさない。
 
-## 3. WIT: `jade:process@0.1.0`（草案）
+## 3. WIT: `jade:process@0.1.0`（`wit/jade-process/`）
 ```wit
 package jade:process@0.1.0;
 
@@ -119,10 +119,32 @@ sequenceDiagram
 
 ## 7. テスト
 - serial-chat で `apps` を送ってアプリの一覧が出ること、`line-echo` を起動して `hello` に `echo: hello` が返ること、`quit` でシェルのプロンプトに戻ること、`\x03` で子アプリが中断されてプロンプトに戻ること、計算で止まらないテスト用アプリ（`spin`）も Ctrl-C で中断できることを検査する。
-- `Launcher` の権限の判定と `AppCatalog` の名前の検証（`../` などを拒否）は、`runtime/jade-runtime/tests/` で単体テストする。
+- `Permission` の `spawn`、`AppCatalog` の名前の検証（`../` などを拒否）、`Console` の前面の切り替えと `0x03` の扱いは、`runtime/jade-runtime/tests/`（`permission.rs`、`catalog.rs`、`console.rs`）で単体テストする。
+- 結合テストは `INIT=runtime APP=shell make image && make test`（`scripts/test.sh` の `check_shell`、`scripts/serial-chat.py` の `ctrl:c`）。
 
-## 8. 未確認とリスク
-- wasmtime-wasi 51 の p3 で、独自の stdin（`ConsoleStdin`）をインスタンスに渡す API の形（`WasiCtxBuilder::stdin` が p3 でも使えるか）。
-- 1 つのプロセスで複数の `Store` を同時に動かすときの、`run_concurrent` と tokio の current_thread との組み合わせ。
-- epoch 割り込みの性能への影響と、Asterinas 上のタイマースレッドの動作。
-- Asterinas の termios（TCSETS で ISIG を切る）が期待どおり効くか（docs/CONSOLE.md では TCSETS の存在のみ確認）。
+## 8. 未確認とリスク（実装後）
+手順 0 の 4 点は全て確認できた。
+
+| 項目 | 結果 | 根拠 |
+| :-- | :-- | :-- |
+| 独自の stdin | 可。`WasiCtxBuilder::stdin(impl StdinStream)` が p3 の `wasi:cli/stdin` に効く。実装するのは `StdinStream`（`async_stream` が `AsyncRead` を返す）と `IsTerminal` | ホストで実行、QEMU で実行 |
+| 親の `run` の中で子の `Store` を動かす | 可。`HostWithStore::run` が `Accessor` 越しに子を `Store::run_concurrent` で実行して待てる。tokio は current_thread のまま | ホスト（Pulley）と QEMU（native） |
+| epoch 割り込み | 可。`Config::epoch_interruption`、専用スレッドで `Engine::increment_epoch`（10 ms）、ストアに `epoch_deadline_async_yield_and_update(1)`。計算だけの `spin` が executor に制御を返し、future を捨てて止められる | ホストと QEMU |
+| ISIG を切った Ctrl-C | 可。ただし canonical モードのままだと `0x03` は改行まで `read` に届かないので、`VEOL` を `0x03` にして、`0x03` で行を確定させる（カーネルの `is_line_terminator` が `VEOL` を見る） | カーネルのソースと QEMU |
+
+- 未確認: 実機（KVM と TCG 以外）での epoch の周期の影響、epoch 割り込みによる性能の低下の測定。
+- 未確認: 子アプリの stdout の順序。シェルと子が別々に tokio の stdout を持つ。子の実行中にシェルは書かないので、テストでは崩れなかったが、保証はない。
+- 中断は future を捨てることで行う。子が `wasi:cli/run` の外で開いた資源（ソケットなど）は `Store` と一緒に破棄される。子が `spawn` を持ち孫を実行中の中断（入れ子）は、単体テストでは前面の切り替えだけを確認し、実機では試していない。
+- 入力を `read` が返すのは行ごと（canonical）。行の途中の Ctrl-C は、その行の入力を捨てる。シェルのプロンプトでの Ctrl-C は何もしない（カーネルの `^C` のエコーだけが出る）。
+- 引用符、履歴、補完、リダイレクト、パイプ、裏での実行は未実装。
+
+## 9. 設計から変えた点
+| 設計 | 実装 |
+| :-- | :-- |
+| ISIG を切るだけ | ISIG を切り、`VEOL` を `0x03` にする（canonical モードで Ctrl-C を即座に届けるため）。termios の設定は `libc` の `tcgetattr` と `tcsetattr`（`console.rs` の `disable_signals`、`unsafe` はここだけ） |
+| `Console` が watch チャネルで前面を切り替える | 前面のアプリの並びを値（`Foreground<T>`）にし、変更のたびに作り直して `Mutex` に入れる。入力のルーティング（`route`）と `0x03` の分割（`split_input`）は純粋な関数で、`tests/console.rs` で検査する |
+| 中断した子の `Store` を破棄 | `Launcher::run_app` が `tokio::select!` で子の実行と `Attachment::interrupted` を競わせ、負けた側の future を捨てる |
+| `Launcher` は `Console` と `Executor` を参照するだけ | `Launcher` が `Executor`、`AppCatalog`、`Console` を持ち、`Executor::run_with` の状態（`State::spawner`）から `Arc` で参照される。`spawn` を持つアプリが最初のアプリのとき（`/app.caps` に `spawn`）だけ作られる |
+| world `shell` の `wasi:cli/run` | ゲストの `generate!` では `wasi:cli/run` の export を `wasip3` のものに差し替え（`with`）、import だけ生成する。`ValidComponent` は変更なし（`wasi:` 以外の import は元から検証の対象外で、`tests/valid_component.rs` に `jade:process` を許す検査を足した） |
+| `/apps` のパス | `JADE_APPS_DIR` で変えられる（開発機での確認用） |
+| イメージ | `mkinitramfs.sh` の追加ファイルに `dest=file` の形（`apps/a.cwasm=build/apps/a.cwasm`）を足した |

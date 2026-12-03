@@ -6,7 +6,19 @@ use std::path::Path;
 use wasmtime_wasi::sockets::SocketAddrUse;
 use wasmtime_wasi::WasiCtx;
 
+use crate::console::ConsoleStdin;
 use crate::valid_component::Kind;
+
+/// Where a guest's stdin and arguments come from.
+pub(crate) enum Stdio {
+    /// The runtime's own stdin and arguments (the first app).
+    Inherit,
+    /// The console, while the app is in the foreground, with its own arguments.
+    Console {
+        stdin: ConsoleStdin,
+        args: Vec<String>,
+    },
+}
 
 /// Permissions granted to the guest, read from the capabilities file `image/build.sh` writes
 /// next to the app.
@@ -14,6 +26,8 @@ use crate::valid_component::Kind;
 pub struct Permission {
     /// May a command listen on TCP.
     net: bool,
+    /// May the app start other apps (`jade:process`).
+    spawn: bool,
 }
 
 impl Permission {
@@ -28,11 +42,18 @@ impl Permission {
         Self::parse(&caps.unwrap_or_default())
     }
 
-    /// Parses capabilities text: one capability per line, currently only `net`.
+    /// Parses capabilities text: one capability per line, `net` or `spawn`.
     fn parse(caps: &str) -> Self {
+        let has = |name: &str| caps.lines().any(|line| line.trim() == name);
         Self {
-            net: caps.lines().any(|line| line.trim() == "net"),
+            net: has("net"),
+            spawn: has("spawn"),
         }
+    }
+
+    /// Whether the app may start other apps. Without it every call to the launcher is `denied`.
+    pub fn may_spawn(&self) -> bool {
+        self.spawn
     }
 
     /// Only a command granted `net` may listen on TCP. A service never gets sockets: the host
@@ -54,11 +75,18 @@ impl Permission {
             }
     }
 
-    /// Guest context: stdio and args always, TCP servers if the guest `may_listen` (bind restricted
+    /// Guest context: stdio and args (`stdio` says where they come from), TCP servers if the guest `may_listen` (bind restricted
     /// to `GUEST_BIND_IP`, no outbound connects). UDP and name lookup stay denied.
-    pub(crate) fn to_wasi_ctx(self, kind: Kind) -> WasiCtx {
+    pub(crate) fn to_wasi_ctx(self, kind: Kind, stdio: Stdio) -> WasiCtx {
         let mut builder = WasiCtx::builder();
-        builder.inherit_stdio().inherit_args();
+        match stdio {
+            Stdio::Inherit => builder.inherit_stdio().inherit_args(),
+            Stdio::Console { stdin, args } => builder
+                .stdin(stdin)
+                .inherit_stdout()
+                .inherit_stderr()
+                .args(&args),
+        };
         if self.may_listen(kind) {
             let permission = self;
             builder

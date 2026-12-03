@@ -4,9 +4,12 @@
 //! This library holds everything but process handling, so integration tests can use it. It only
 //! declares the modules; the logic lives in the files.
 
+pub mod catalog;
+pub mod console;
 pub mod executor;
 mod launcher;
 pub mod permission;
+mod process;
 mod server;
 pub mod valid_component;
 pub mod valid_cwasm;

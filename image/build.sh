@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build build/kernel.elf (Asterinas, PVH direct boot; BOOT=uefi: build/kernel.bzimage, Linux EFI handover boot) and build/initramfs.cpio.gz
 # (static musl binary selected by INIT=hello|runtime|fb|input as /init; with INIT=runtime the
-# component apps/$APP, APP=hello|tcp-echo|web-api|line-echo, is precompiled by runtime/jade-precompile and packed as
-# /app.cwasm; CWASM_TARGET=native (default)|pulley selects the code target and must match the runtime build).
+# component apps/$APP, APP=hello|tcp-echo|web-api|line-echo|shell, is precompiled by runtime/jade-precompile and packed as
+# /app.cwasm (APP=shell also packs hello, line-echo and spin as /apps/<name>.cwasm); CWASM_TARGET=native (default)|pulley selects the code target and must match the runtime build).
 # Requires docker and the rust target x86_64-unknown-linux-musl on the host.
 set -euo pipefail
 
@@ -30,17 +30,33 @@ else
     cargo build --release --manifest-path "$init_manifest" --target x86_64-unknown-linux-musl
 fi
 extra_files=()
-if [ "$INIT" = runtime ]; then
-    "$root/apps/build.sh" "$APP" "$root/build/$APP.wasm"
+# Builds apps/$1 and precompiles it to $2.
+build_app() {
+    "$root/apps/build.sh" "$1" "$root/build/$1.wasm"
     cargo run --release --manifest-path "$init_manifest" -p jade-precompile -- \
-        "$CWASM_TARGET" "$root/build/$APP.wasm" "$root/build/app.cwasm"
-    # Capabilities beyond stdio, read by jade-runtime as /app.caps: only tcp-echo needs the network.
+        "$CWASM_TARGET" "$root/build/$1.wasm" "$2"
+}
+if [ "$INIT" = runtime ]; then
+    build_app "$APP" "$root/build/app.cwasm"
+    # Capabilities beyond stdio, read by jade-runtime as /app.caps: tcp-echo needs the network,
+    # the shell may start apps.
     rm -f "$root/build/app.caps"
-    if [ "$APP" = tcp-echo ]; then
-        echo net >"$root/build/app.caps"
-        extra_files+=(build/app.caps)
-    fi
+    case "$APP" in
+    tcp-echo) echo net >"$root/build/app.caps" ;;
+    shell) echo spawn >"$root/build/app.caps" ;;
+    esac
+    [ ! -f "$root/build/app.caps" ] || extra_files+=(build/app.caps)
     extra_files+=(build/app.cwasm)
+    if [ "$APP" = shell ]; then
+        # The apps the shell can start: /apps/<name>.cwasm with an (empty: no capabilities) .caps.
+        rm -rf "$root/build/apps"
+        mkdir -p "$root/build/apps"
+        for child in hello line-echo spin; do
+            build_app "$child" "$root/build/apps/$child.cwasm"
+            : >"$root/build/apps/$child.caps"
+            extra_files+=("apps/$child.cwasm=build/apps/$child.cwasm" "apps/$child.caps=build/apps/$child.caps")
+        done
+    fi
 fi
 
 # The patched worktree is mounted over the submodule path: cargo-osdk (installed in a named volume) has

@@ -10,6 +10,8 @@
 #   INIT=runtime APP=line-echo: the serial console is a unix socket (build/serial.sock); scripts/serial-chat.py types
 #            "hello jade" and "quit" and checks the replies (docs/CONSOLE.md). Serial log: build/logs/*-serial.log,
 #            serial-chat's error output: build/logs/*-chat.log
+#   INIT=runtime APP=shell: the same socket; types apps, hello, line-echo (with Ctrl-C), spin (Ctrl-C) and an unknown
+#            name into the shell (docs/SHELL.md)
 #   INIT=runtime APP=web-api:  GET /health, GET /time, POST /echo on 127.0.0.1:8080
 # Usage: test.sh [expected-string [timeout-seconds]]
 # Env:   EXPECT, TIMEOUT (defaults: per-INIT string and timeout). Log: build/logs/.
@@ -29,11 +31,11 @@ chat_log=${log%.log}-chat.log     # why serial-chat failed
 chat_failed=70 # exit status of a check that must not be retried
 readonly name serial_sock serial_log chat_log chat_failed
 
-# The serial console is a socket for line-echo: the test types into it. QEMU then logs what the guest
+# The serial console is a socket for line-echo and shell: the test types into it. QEMU then logs what the guest
 # prints (its own stdout stays empty) and holds the guest until the client connects (wait=on), so the
 # banner is never missed.
 case "$INIT:$APP" in
-runtime:line-echo)
+runtime:line-echo | runtime:shell)
     readonly failure_log=$serial_log # what to show when the test fails
     readonly serial=(-chardev
         "socket,id=ser0,path=$container_root/build/serial.sock,server=on,wait=on,logfile=$container_root/build/logs/${serial_log##*/}"
@@ -110,12 +112,33 @@ check_line_echo() {
     esac
 }
 
+# Types into the shell (once, like check_line_echo): the apps list, an app that ends, an interactive app
+# that ends on `quit`, Ctrl-C on an interactive app and on one that computes forever, an unknown app.
+check_shell() {
+    local status=0
+    "$root/scripts/serial-chat.py" "$serial_sock" "$timeout" \
+        'expect:jade shell' 'expect:jade> ' \
+        'send:apps' 'expect:hello' 'expect:line-echo' 'expect:spin' 'expect:jade> ' \
+        'send:hello' 'expect:Hello, WASI 0.3!' 'expect:jade> ' \
+        'send:line-echo' 'expect:line-echo: stdin is a terminal' 'send:hello jade' 'expect:echo: hello jade' \
+        'send:quit' 'expect:line-echo: bye' 'expect:jade> ' \
+        'send:line-echo' 'expect:line-echo: stdin is a terminal' 'ctrl:c' 'expect:line-echo: interrupted' 'expect:jade> ' \
+        'send:spin' 'expect:spin: start' 'ctrl:c' 'expect:spin: interrupted' 'expect:jade> ' \
+        'send:nosuch' 'expect:nosuch: not found' 'expect:jade> ' 2>>"$chat_log" || status=$?
+    case $status in
+    0) return 0 ;;
+    3) return 1 ;;
+    *) return "$chat_failed" ;;
+    esac
+}
+
 check_serial() { grep -qF -- "$expect" "$log"; }
 
 case "$INIT:$APP" in
 runtime:tcp-echo) check=check_tcp_echo what="TCP echo on 127.0.0.1:7000" ;;
 runtime:web-api) check=check_web_api what="web-api on 127.0.0.1:8080" ;;
 runtime:line-echo) check=check_line_echo what="typing into the serial console" ;;
+runtime:shell) check=check_shell what="typing into the shell on the serial console" ;;
 fb:*) check=check_fb what="screenshot of the fb-demo pattern" ;;
 input:*) check=check_input what="input events sent over QMP" ;;
 *) check=check_serial what="serial output: $expect" ;;
