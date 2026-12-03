@@ -1,13 +1,15 @@
 # jade_os
 
-**WASI 0.3 ランタイムだけが動く**、単機能の自作 OS。
+Rust 製カーネル（Asterinas）の上で、自作の UI アプリと Vulkan が動く OS。
 
-- ユーザー空間で動くのは WASI 0.3.1 (Preview 3) の WebAssembly コンポーネントのみ
+- カーネル: Asterinas（Rust 製、Linux ABI 互換）。自作カーネルは作らない（ADR-012）
+- アプリ: ネイティブ（Linux ABI）のプログラムとして自作する。UI は BUI を使い、まずは CPU 描画（ADR-016、ADR-018）
+- GPU: 最終目標は RTX 3060 の実機で Vulkan。NVIDIA open-gpu-kernel-modules の移植が第一候補（docs/GPU_PORTING.md）
 - 実行環境は QEMU（x86_64）。実機対応は後回し
-- 第1段階: 既存の Rust 製カーネルに WASI 0.3 ランタイムを移植
-- 第2段階: Asterinas を、WASI ランタイム・Vulkan・ハードウェアドライバが動く最小のカーネルへ削る（自作カーネルは作らない）
 
-計画の詳細は [docs/PLAN.md](docs/PLAN.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
+> **方針転換（ADR-019、2026-12-03）**: 当初の「WASI 0.3 ランタイムだけが動く OS」はやめた。以下のビルド手順のうち `INIT=runtime`（jade-runtime と WASI のアプリ）は、旧方針の成果として残っている。
+
+計画の詳細は [docs/PLAN.md](docs/PLAN.md)、設計判断は [docs/DECISIONS.md](docs/DECISIONS.md)、AI エージェントの作業ルールは [AGENTS.md](AGENTS.md) を参照。
 
 ## ビルドと起動
 前提: docker（dockerd 起動済み）、ホストの Rust と `x86_64-unknown-linux-musl`・`wasm32-unknown-unknown` ターゲット、C コンパイラ（`cc`）、`wasm-tools`（`cargo install wasm-tools`、`INIT=runtime` のとき app のビルドに使用）。バージョンは [versions.env](versions.env) で固定。

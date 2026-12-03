@@ -1,5 +1,19 @@
 # jade_os 開発計画
 
+> **方針転換（ADR-019、2026-12-03）**: WASI をやめ、Asterinas の上でネイティブ（Linux ABI）のアプリを動かす。§0 が現行の計画。§1 以降は旧方針（WASI 0.3 ランタイムだけの OS）の記録として残す。
+
+## 0. 現行の計画（ADR-019 以降）
+| 段階 | 内容 | 完了条件 |
+| :-- | :-- | :-- |
+| N0 | 方針の記録と、旧方針のコードの扱いの決定 | README、PLAN、ADR-019 の更新。WASI のコード（runtime/、apps/、wit/）を残すか消すかの決定 |
+| N1 | BUI をネイティブで動かす | BUI を x86_64 の Linux ABI 向けにビルドし（musl。静的か動的かは検証で決める）、ヘッドレス描画を KMS の dumb buffer に出し、evdev の入力を `BK_*` に注入する。QMP の screendump と input-send.py で自動テスト |
+| N2 | アプリの実行モデル | PID1（ランチャ）が BUI のアプリをプロセスとして起動する。まずは 1 アプリが画面全体を使う。複数アプリ（合成とフォーカス）は後で設計 |
+| N3 | 自作アプリ | 全アプリを BUI で自作する（ADR-018）。日本語フォントは後回し |
+| N4 | GPU（Vulkan） | RTX 3060 向けに NVIDIA open modules の移植（docs/GPU_PORTING.md）。実機が必要 |
+
+- ライセンス: BUI は GPL-3.0-or-later のため、BUI を含むアプリは GPL の条件を受ける可能性が高い（ADR-018）。
+
+
 > **決定事項**: カーネルは Asterinas（git submodule、タグ固定）／WASI は **0.3.1** を対象／ライセンスは MIT。
 
 ## 1. ゴール
